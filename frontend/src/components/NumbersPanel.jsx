@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { loc } from '../lib/api';
 import { groupsApi } from '../lib/api-groups';
 import { routingApi } from '../lib/api-routing';
 import { shareApi, shareUrl } from '../lib/api-share';
 import { proxyApi } from '../lib/api-proxy';
 import { formatPhone, initials, statusMeta, timeAgo, plural } from '../lib/format';
-import { Banner, Button, Confirm, Empty, Field, Menu, Modal, Pill, Segmented, Skeleton, Toggle, useAction, useToast } from './ui';
+import { Banner, Button, Confirm, Empty, Field, LoadError, Menu, Modal, Pill, Segmented, Skeleton, Toggle, useAction, useDiscardGuard, useToast } from './ui';
 import { Icon, WaGlyph } from './icons';
 import ConnectNumberModal from './ConnectNumberModal';
 
@@ -37,11 +37,36 @@ function countryName(code) {
 /** Display name for a number: "WhatsApp #2". */
 const numberName = (n) => n?.name || (n?.index ? `WhatsApp #${n.index}` : 'WhatsApp');
 
-/** Normalise user input to E.164-ish "+digits"; null when it can't be a phone number. */
+/** Normalise user input to E.164-ish "+digits"; null when it can't be a phone number with a country code. */
 function toE164(raw) {
-  const d = String(raw || '').replace(/[^\d]/g, '');
-  if (d.length < 7 || d.length > 15) return null;
+  const d = String(raw || '')
+    .replace(/[^\d]/g, '')
+    .replace(/^00/, ''); // 0044… → 44…
+  // A leading 0 is a local number without its country code — it would never match anything.
+  if (d.length < 7 || d.length > 15 || d.startsWith('0')) return null;
   return `+${d}`;
+}
+
+/** Split typed / pasted text into phone numbers. → { ok: ['+44…'], bad: ['raw text'] } */
+function parseNumbers(raw) {
+  const ok = [];
+  const bad = [];
+  const chunks = String(raw || '')
+    .split(/[,;\n]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  for (const chunk of chunks) {
+    const pieces = chunk.split(/\s+/);
+    const valid = pieces.filter((x) => toE164(x)).length;
+    // "+44 7700 900123" is one number typed with spaces; "447700900123 15551234567" is two.
+    const units = valid === 0 || (valid === 1 && toE164(chunk)) ? [chunk] : pieces;
+    for (const u of units) {
+      const e = toE164(u);
+      if (e) ok.push(e);
+      else bad.push(u);
+    }
+  }
+  return { ok, bad };
 }
 
 function expiresIn(date) {
@@ -76,10 +101,13 @@ export default function NumbersPanel({ locationId, locationName, numbers, limit,
   const [shareFor, setShareFor] = useState(null); // { numberId? }
   const [confirm, setConfirm] = useState(null);
   const [users, setUsers] = useState({ loading: true, error: '', list: [] });
+  const [usersTry, setUsersTry] = useState(0);
+  const [busyId, setBusyId] = useState(null); // number with a card action in flight
 
   // CRM users — fetched once per panel; used for avatar chips and the assignment picker.
   useEffect(() => {
     let alive = true;
+    setUsers((x) => (x.loading ? x : { ...x, loading: true, error: '' }));
     routingApi(locationId)
       .users()
       .then((list) => alive && setUsers({ loading: false, error: '', list: Array.isArray(list) ? list : [] }))
@@ -87,7 +115,7 @@ export default function NumbersPanel({ locationId, locationName, numbers, limit,
     return () => {
       alive = false;
     };
-  }, [locationId]);
+  }, [locationId, usersTry]);
 
   const usersById = useMemo(() => new Map(users.list.map((u) => [String(u.id), u])), [users.list]);
 
@@ -98,6 +126,15 @@ export default function NumbersPanel({ locationId, locationName, numbers, limit,
   const run = async (fn, msg) => {
     const r = await act(fn, msg);
     onChanged?.();
+    return r;
+  };
+
+  /** Card actions: one at a time per panel, so a double-click can't send the request twice. */
+  const runOn = async (id, fn, msg) => {
+    if (busyId) return undefined;
+    setBusyId(id);
+    const r = await run(fn, msg);
+    setBusyId(null);
     return r;
   };
 
@@ -134,10 +171,27 @@ export default function NumbersPanel({ locationId, locationName, numbers, limit,
             n={n}
             usersById={usersById}
             canManage={canManage}
+            busy={busyId === n.id}
             onRelink={() => setConnect(n)}
-            onResume={() => run(() => api.resume(n.id), 'Reconnecting…')}
-            onPause={() => run(() => api.pause(n.id), 'Number paused')}
-            onDefault={() => run(() => api.update(n.id, { isDefault: true }), 'Default number updated')}
+            onResume={() => runOn(n.id, () => api.resume(n.id), 'Reconnecting…')}
+            onPause={() =>
+              setConfirm({
+                title: 'Pause this number?',
+                body: (
+                  <>
+                    <b>
+                      {numberName(n)}
+                      {n.phoneNumber ? ` (${formatPhone(n.phoneNumber)})` : ''}
+                    </b>{' '}
+                    stops sending and syncing messages until you reconnect it. It stays linked — choose Reconnect on its card to resume.
+                  </>
+                ),
+                label: 'Pause number',
+                danger: false,
+                fn: () => run(() => api.pause(n.id), 'Number paused'),
+              })
+            }
+            onDefault={() => runOn(n.id, () => api.update(n.id, { isDefault: true }), 'Default number updated')}
             onSettings={() => setSettingsFor(n)}
             onGroups={() => setGroupsFor(n)}
             onShare={() => setShareFor({ numberId: n.id })}
@@ -178,7 +232,7 @@ export default function NumbersPanel({ locationId, locationName, numbers, limit,
             <button type="button" className="nm-add-share" onClick={() => setShareFor({})}>
               <Icon name="send" size={14} />
               <span>
-                <b>Share connect link</b>
+                <b>Share link</b>
                 <span className="muted"> · let the phone’s owner scan it themselves</span>
               </span>
             </button>
@@ -204,6 +258,7 @@ export default function NumbersPanel({ locationId, locationName, numbers, limit,
           locationId={locationId}
           isAgency={isAgency}
           users={users}
+          onRetryUsers={() => setUsersTry((t) => t + 1)}
           onClose={() => setSettingsFor(null)}
           onSave={(patch) => run(() => api.update(settingsFor.id, patch), 'Settings saved')}
           onApplyProxy={() => run(() => proxyApi(locationId).apply(settingsFor.id), 'Reconnecting through the new proxy…')}
@@ -214,13 +269,15 @@ export default function NumbersPanel({ locationId, locationName, numbers, limit,
           n={numbers.find((x) => x.id === groupsFor.id) || groupsFor}
           locationId={locationId}
           onClose={() => setGroupsFor(null)}
-          onSetSync={(v) => run(() => api.update(groupsFor.id, { settings: { syncGroups: v } }), v ? 'Groups now sync to Conversations' : 'Group sync turned off')}
+          onSetSync={(v, extra, quiet) =>
+            run(() => api.update(groupsFor.id, { settings: { syncGroups: v, ...extra } }), quiet ? '' : v ? 'Groups now sync to Conversations' : 'Group sync turned off')
+          }
           onChanged={onChanged}
         />
       )}
       {shareFor && <ShareLinkModal locationId={locationId} numbers={numbers} initialNumberId={shareFor.numberId || ''} onClose={() => setShareFor(null)} />}
       {confirm && (
-        <Confirm title={confirm.title} danger confirmLabel={confirm.label} onConfirm={confirm.fn} onClose={() => setConfirm(null)}>
+        <Confirm title={confirm.title} danger={confirm.danger !== false} confirmLabel={confirm.label} onConfirm={confirm.fn} onClose={() => setConfirm(null)}>
           {confirm.body}
         </Confirm>
       )}
@@ -230,7 +287,7 @@ export default function NumbersPanel({ locationId, locationName, numbers, limit,
 
 // ── Number card ─────────────────────────────────────────────────────
 
-function NumberCard({ n, usersById, canManage, onRelink, onResume, onPause, onDefault, onSettings, onGroups, onShare, onUnlink }) {
+function NumberCard({ n, usersById, canManage, busy, onRelink, onResume, onPause, onDefault, onSettings, onGroups, onShare, onUnlink }) {
   const base = statusMeta(n.status, n.pausedReason);
   const meta = n.status === 'disconnected' && n.reconnectAttempt > 0 ? { ...base, label: `Reconnecting (attempt ${n.reconnectAttempt})` } : base;
   const dim = n.status !== 'connected';
@@ -239,6 +296,9 @@ function NumberCard({ n, usersById, canManage, onRelink, onResume, onPause, onDe
   const secondary = n.label || n.waName;
   const assigned = n.assignedUserIds || [];
   const inboundOff = n.settings?.disableIncoming;
+  // A dropped number is already retrying by itself, so the manual action is "Retry now".
+  const resumeLabel = n.status === 'disconnected' ? 'Retry now' : 'Reconnect';
+  const activeAt = n.lastMessageAt || n.connectedAt;
 
   return (
     <div className={`card ncard lc-ncard tone-${meta.tone} ${dim ? 'dim' : ''}`}>
@@ -274,7 +334,7 @@ function NumberCard({ n, usersById, canManage, onRelink, onResume, onPause, onDe
               n.status === 'connected' && { label: 'WhatsApp groups', icon: 'users', onClick: onGroups },
               !n.isDefault && n.status === 'connected' && { label: 'Make default', icon: 'star', onClick: onDefault },
               n.status === 'connected' && { label: 'Pause', icon: 'pause', onClick: onPause },
-              (n.status === 'paused' || n.status === 'disconnected') && { label: 'Reconnect', icon: 'play', onClick: onResume },
+              (n.status === 'paused' || n.status === 'disconnected') && { label: resumeLabel, icon: 'play', onClick: onResume },
               n.status !== 'connected' && { label: 'Share link', icon: 'send', onClick: onShare },
               '-',
               { label: 'Unlink number', icon: 'unlink', danger: true, onClick: onUnlink },
@@ -288,7 +348,7 @@ function NumberCard({ n, usersById, canManage, onRelink, onResume, onPause, onDe
           {meta.label}
         </Pill>
         <span className="muted lc-ncard-when" style={{ fontSize: 12, textAlign: 'right' }}>
-          {n.status === 'connected' ? `Active ${timeAgo(n.lastMessageAt || n.connectedAt)}` : n.lastDisconnectAt ? `Since ${timeAgo(n.lastDisconnectAt)}` : ''}
+          {n.status === 'connected' ? (activeAt ? `Active ${timeAgo(activeAt)}` : '') : n.lastDisconnectAt ? `Since ${timeAgo(n.lastDisconnectAt)}` : ''}
         </span>
       </div>
 
@@ -339,7 +399,7 @@ function NumberCard({ n, usersById, canManage, onRelink, onResume, onPause, onDe
           )}
           {inboundOff && (
             <span className="nm-mini-tag warn" title="Incoming messages on this number don’t sync to the CRM">
-              Inbound off
+              Incoming off
             </span>
           )}
         </div>
@@ -355,8 +415,8 @@ function NumberCard({ n, usersById, canManage, onRelink, onResume, onPause, onDe
             </Button>
           )}
           {(n.status === 'paused' || n.status === 'disconnected') && n.pausedReason !== 'agency_disabled' && n.pausedReason !== 'plan_limit' && (
-            <Button icon="play" onClick={onResume}>
-              Reconnect
+            <Button icon="play" loading={busy} onClick={onResume}>
+              {resumeLabel}
             </Button>
           )}
         </div>
@@ -418,7 +478,7 @@ const SYNC_ROWS = [
 
 const sameList = (a = [], b = []) => a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
 
-function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApplyProxy }) {
+function NumberSettings({ n, locationId, isAgency, users, onRetryUsers, onClose, onSave, onApplyProxy }) {
   const initial = n.settings || {};
   const [label, setLabel] = useState(n.label || '');
   const [assigned, setAssigned] = useState(() => (n.assignedUserIds || []).map(String));
@@ -437,6 +497,7 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
   const [applyPrompt, setApplyPrompt] = useState(null); // null | 'live' | 'later'
   const [applying, setApplying] = useState(false);
   const [proxy, setProxy] = useState({ loading: true, enabled: false, countries: [], error: '' });
+  const [blockDraft, setBlockDraft] = useState(false); // text typed in "Blocked numbers" but not added yet
   const set = (k, v) => setS((x) => ({ ...x, [k]: v }));
 
   useEffect(() => {
@@ -451,7 +512,7 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
   }, [locationId]);
 
   const dirty = {
-    general: label !== (n.label || ''),
+    general: label.trim() !== (n.label || '').trim(),
     routing: !sameList(assigned, (n.assignedUserIds || []).map(String)),
     inbound:
       !!s.doNotCreateContacts !== !!initial.doNotCreateContacts ||
@@ -468,7 +529,18 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
     connection: s.proxyCountry !== (initial.proxyCountry || ''),
     pace: isAgency && ((s.minDelayMs ?? '') !== (initial.minDelayMs ?? '') || (s.dailyLimit ?? '') !== (initial.dailyLimit ?? '')),
   };
-  const anyDirty = Object.values(dirty).some(Boolean);
+  const anyDirty = Object.values(dirty).some(Boolean) || blockDraft;
+  const [requestClose, discardDialog] = useDiscardGuard(anyDirty, onClose);
+
+  // Only what was changed here is checked, so an older saved value never blocks an unrelated save.
+  const paceError = {
+    minDelayMs:
+      isAgency && (s.minDelayMs ?? '') !== (initial.minDelayMs ?? '') && (s.minDelayMs ?? '') !== '' && !(s.minDelayMs >= 300) ? 'Use at least 0.3 seconds, or leave blank.' : '',
+    dailyLimit:
+      isAgency && (s.dailyLimit ?? '') !== (initial.dailyLimit ?? '') && (s.dailyLimit ?? '') !== '' && !(Number.isInteger(s.dailyLimit) && s.dailyLimit >= 1)
+        ? 'Use a whole number, 1 or more, or leave blank.'
+        : '',
+  };
 
   const sections = [
     { id: 'general', label: 'General', icon: 'settings' },
@@ -481,6 +553,9 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
   ].filter(Boolean);
 
   const save = async () => {
+    // A number still sitting in the box wasn't valid — show it instead of saving without it.
+    if (blockDraft) return setSection('inbound');
+    if (paceError.minDelayMs || paceError.dailyLimit) return setSection('pace');
     setBusy(true);
     const settings = {
       markRead: !!s.markRead,
@@ -503,11 +578,12 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
       settings.minDelayMs = s.minDelayMs === '' ? null : s.minDelayMs;
       settings.dailyLimit = s.dailyLimit === '' ? null : s.dailyLimit;
     }
-    const r = await onSave({ label, assignedUserIds: assigned, settings });
+    const r = await onSave({ label: label.trim(), assignedUserIds: assigned, settings });
     setBusy(false);
-    if (!r) return;
+    if (r === undefined) return undefined;
     if (dirty.connection) setApplyPrompt(APPLIABLE.has(n.status) ? 'live' : 'later');
     else onClose();
+    return undefined;
   };
 
   if (applyPrompt) {
@@ -529,9 +605,10 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
                 loading={applying}
                 onClick={async () => {
                   setApplying(true);
-                  await onApplyProxy();
+                  const r = await onApplyProxy();
                   setApplying(false);
-                  onClose();
+                  // On failure stay here so "Apply now" can be tried again.
+                  if (r !== undefined) onClose();
                 }}
               >
                 Apply now
@@ -562,15 +639,16 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
   }
 
   return (
+    <>
     <Modal
       wide
       title="Number settings"
       subtitle={`${numberName(n)}${n.phoneNumber ? ` · ${formatPhone(n.phoneNumber)}` : ''}${n.label ? ` · ${n.label}` : ''}`}
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
           {anyDirty && <span className="nm-unsaved">Unsaved changes</span>}
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={() => requestClose()}>
             Cancel
           </Button>
           <Button variant="primary" loading={busy} disabled={!anyDirty} onClick={save}>
@@ -616,7 +694,7 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
 
           {section === 'routing' && (
             <SectionHead title="Assigned users" desc="Who handles conversations on this number.">
-              <UserPicker users={users} value={assigned} onChange={setAssigned} />
+              <UserPicker users={users} value={assigned} onChange={setAssigned} onRetry={onRetryUsers} />
               <div className="nm-help">
                 <Icon name="info" size={14} />
                 <span>
@@ -661,7 +739,7 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
                   Customer replies won’t show in Conversations and won’t trigger workflows while this is on.
                 </Banner>
               )}
-              <BlacklistEditor value={s.blacklist} onChange={(v) => set('blacklist', v)} />
+              <BlacklistEditor value={s.blacklist} onChange={(v) => set('blacklist', v)} onDraft={setBlockDraft} />
             </SectionHead>
           )}
 
@@ -788,10 +866,18 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
           {section === 'pace' && isAgency && (
             <SectionHead title="Sending pace" desc="Agency only. Slower, capped sending keeps numbers healthy and reduces the risk of WhatsApp restrictions." badge="Agency">
               <div className="nm-two">
-                <Field label="Min. delay between sends (ms)" hint="Blank = agency default">
-                  <input className="input tnum" type="number" min={300} value={s.minDelayMs ?? ''} onChange={(e) => set('minDelayMs', e.target.value === '' ? '' : Number(e.target.value))} />
+                {/* Stored in milliseconds; shown and typed in seconds. */}
+                <Field label="Minimum wait between messages (seconds)" hint="Blank = agency default" error={paceError.minDelayMs}>
+                  <input
+                    className="input tnum"
+                    type="number"
+                    min={0.3}
+                    step={0.1}
+                    value={(s.minDelayMs ?? '') === '' ? '' : s.minDelayMs / 1000}
+                    onChange={(e) => set('minDelayMs', e.target.value === '' ? '' : Math.round(Number(e.target.value) * 1000))}
+                  />
                 </Field>
-                <Field label="Daily send limit" hint="Blank = agency default">
+                <Field label="Daily send limit" hint="Blank = agency default" error={paceError.dailyLimit}>
                   <input className="input tnum" type="number" min={1} value={s.dailyLimit ?? ''} onChange={(e) => set('dailyLimit', e.target.value === '' ? '' : Number(e.target.value))} />
                 </Field>
               </div>
@@ -800,6 +886,8 @@ function NumberSettings({ n, locationId, isAgency, users, onClose, onSave, onApp
         </div>
       </div>
     </Modal>
+    {discardDialog}
+    </>
   );
 }
 
@@ -832,7 +920,7 @@ function SettingRow({ t, d, on, onChange, warn }) {
   );
 }
 
-function UserPicker({ users, value, onChange }) {
+function UserPicker({ users, value, onChange, onRetry }) {
   const [q, setQ] = useState('');
   const selected = new Set(value.map(String));
   const term = q.trim().toLowerCase();
@@ -883,7 +971,7 @@ function UserPicker({ users, value, onChange }) {
             </div>
           ))
         ) : users.error ? (
-          <div className="nm-picker-empty">{users.error}</div>
+          <LoadError onRetry={onRetry}>{users.error}</LoadError>
         ) : !list.length ? (
           <div className="nm-picker-empty">{term ? `No users match “${q}”.` : 'No users found in this sub-account.'}</div>
         ) : (
@@ -908,37 +996,39 @@ function UserPicker({ users, value, onChange }) {
   );
 }
 
-function BlacklistEditor({ value, onChange }) {
+function BlacklistEditor({ value, onChange, onDraft }) {
   const [draft, setDraft] = useState('');
   const [note, setNote] = useState('');
   const inputRef = useRef(null);
+  const inputId = useId();
+
+  // Tell the form there is text that hasn't become a chip yet (and stop saying so on unmount).
+  useEffect(() => {
+    onDraft?.(!!draft.trim());
+    return () => onDraft?.(false);
+  }, [draft, onDraft]);
 
   const add = (raw) => {
-    const parts = String(raw || '')
-      .split(/[\s,;]+/)
-      .map((x) => x.trim())
-      .filter(Boolean);
-    if (!parts.length) return;
+    const { ok, bad } = parseNumbers(raw);
+    if (!ok.length && !bad.length) return;
     const next = [...value];
-    let bad = 0;
     let dup = 0;
-    for (const p of parts) {
-      const e = toE164(p);
-      if (!e) bad++;
-      else if (next.includes(e)) dup++;
+    for (const e of ok) {
+      if (next.includes(e)) dup++;
       else next.push(e);
     }
     if (next.length !== value.length) onChange(next);
     const msgs = [];
-    if (bad) msgs.push(`${plural(bad, 'entry', 'entries')} skipped — not a valid phone number`);
+    if (bad.length) msgs.push(`${plural(bad.length, 'entry', 'entries')} not added — use the full number with the country code, e.g. +44 7700 900123`);
     if (dup) msgs.push(`${plural(dup, 'duplicate')} ignored`);
     setNote(msgs.join(' · '));
-    setDraft('');
+    // Keep what couldn't be added so it can be corrected instead of retyped.
+    setDraft(bad.join(', '));
   };
 
   return (
     <div className="field">
-      <label>Blacklisted numbers</label>
+      <label htmlFor={inputId}>Blocked numbers</label>
       <div className="nm-chipbox" onClick={() => inputRef.current?.focus()}>
         {value.map((p) => (
           <span className="nm-chip mono" key={p}>
@@ -957,9 +1047,10 @@ function BlacklistEditor({ value, onChange }) {
         ))}
         <input
           ref={inputRef}
+          id={inputId}
           value={draft}
-          placeholder={value.length ? 'Add another…' : '+447700900123'}
-          aria-label="Add a blacklisted number"
+          placeholder={value.length ? 'Add another…' : '+44 7700 900123'}
+          aria-label="Add a blocked number"
           onChange={(e) => {
             setNote('');
             setDraft(e.target.value);
@@ -974,7 +1065,7 @@ function BlacklistEditor({ value, onChange }) {
           }}
           onPaste={(e) => {
             const text = e.clipboardData?.getData('text') || '';
-            if (/[\s,;]/.test(text.trim())) {
+            if (/[\n,;]/.test(text.trim()) || parseNumbers(text).ok.length > 1) {
               e.preventDefault();
               add(`${draft} ${text}`);
             }
@@ -984,8 +1075,8 @@ function BlacklistEditor({ value, onChange }) {
       </div>
       <div className="hint nm-chip-hint">
         <span>
-          Messages from these numbers are ignored and never reach the CRM. Use international format (E.164), e.g. <span className="mono">+447700900123</span>. Paste a
-          list to add several at once.
+          Messages from these numbers are ignored and never reach the CRM. Use the full number with the country code, e.g. <span className="mono">+44 7700 900123</span>.
+          Paste a list to add several at once.
         </span>
         {value.length > 0 && (
           <span className="nm-chip-count">
@@ -1023,9 +1114,15 @@ function ShareLinkModal({ locationId, numbers, initialNumberId, onClose }) {
   const [links, setLinks] = useState({ loading: true, list: [], error: '' });
   const [revoking, setRevoking] = useState(null); // id awaiting confirmation
   const [revokeBusy, setRevokeBusy] = useState(null);
+  const [everCopied, setEverCopied] = useState(false);
+  const [closeAsk, setCloseAsk] = useState(false);
   const urlRef = useRef(null);
 
   const relinkable = numbers.filter((n) => n.status !== 'connected');
+  // The chosen number may have connected while this was open → fall back to "A new number".
+  const pickedId = relinkable.some((n) => n.id === numberId) ? numberId : '';
+  // The full link is shown once, so don't let a stray click or Escape throw it away uncopied.
+  const tryClose = () => (created && !everCopied ? setCloseAsk(true) : onClose());
   const nameOf = (id) => {
     const n = numbers.find((x) => x.id === id);
     return n ? `${numberName(n)}${n.phoneNumber ? ` · ${formatPhone(n.phoneNumber)}` : ''}` : 'Removed number';
@@ -1050,10 +1147,11 @@ function ShareLinkModal({ locationId, numbers, initialNumberId, onClose }) {
 
   const create = async () => {
     setBusy(true);
-    const r = await act(() => sapi.create({ ...(numberId ? { numberId } : {}), ...(label.trim() ? { label: label.trim() } : {}), expiresHours: hours }));
+    const r = await act(() => sapi.create({ ...(pickedId ? { numberId: pickedId } : {}), ...(label.trim() ? { label: label.trim() } : {}), expiresHours: hours }));
     setBusy(false);
-    if (!r) return;
-    setCreated(r);
+    if (r === undefined) return;
+    setCreated(r || null);
+    setEverCopied(false);
     setCopied(false);
     setCopyFallback(false);
     loadLinks();
@@ -1086,6 +1184,7 @@ function ShareLinkModal({ locationId, numbers, initialNumberId, onClose }) {
         ok = false;
       }
     }
+    setEverCopied(true); // copied, or selected with the "press Ctrl+C" note showing
     if (ok) {
       setCopied(true);
       setCopyFallback(false);
@@ -1102,16 +1201,20 @@ function ShareLinkModal({ locationId, numbers, initialNumberId, onClose }) {
     const r = await act(() => sapi.revoke(id), 'Link revoked');
     setRevokeBusy(null);
     setRevoking(null);
-    if (r !== undefined) setLinks((x) => ({ ...x, list: x.list.filter((l) => l.id !== id) }));
+    if (r === undefined) return;
+    setLinks((x) => ({ ...x, list: x.list.filter((l) => l.id !== id) }));
+    // The link on screen was the one revoked — it no longer works, so stop offering it.
+    if (created?.id === id) setCreated(null);
   };
 
   return (
+    <>
     <Modal
-      title="Share a connect link"
+      title="Share link"
       subtitle="Send it to whoever holds the phone — they scan the QR code on their own device, no CRM login needed."
-      onClose={onClose}
+      onClose={tryClose}
       footer={
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="ghost" onClick={tryClose}>
           Done
         </Button>
       }
@@ -1126,7 +1229,7 @@ function ShareLinkModal({ locationId, numbers, initialNumberId, onClose }) {
               <div className="grow">
                 <div style={{ fontWeight: 650 }}>Link ready</div>
                 <div className="muted" style={{ fontSize: 12.5 }}>
-                  {created.numberId ? `Re-links ${nameOf(created.numberId)}` : 'Links a new number'} · {expiresIn(created.expiresAt)} · works once
+                  {created.numberId ? `Link again: ${nameOf(created.numberId)}` : 'Links a new number'} · {expiresIn(created.expiresAt)} · works once
                 </div>
               </div>
             </div>
@@ -1149,11 +1252,11 @@ function ShareLinkModal({ locationId, numbers, initialNumberId, onClose }) {
         ) : (
           <div className="stack" style={{ gap: 14 }}>
             <Field label="Number">
-              <select className="input nm-select" value={numberId} onChange={(e) => setNumberId(e.target.value)}>
+              <select className="input nm-select" value={pickedId} onChange={(e) => setNumberId(e.target.value)}>
                 <option value="">A new number</option>
                 {relinkable.map((n) => (
                   <option key={n.id} value={n.id}>
-                    Re-link {numberName(n)}
+                    Link again: {numberName(n)}
                     {n.phoneNumber ? ` · ${formatPhone(n.phoneNumber)}` : n.label ? ` · ${n.label}` : ''}
                   </option>
                 ))}
@@ -1175,8 +1278,12 @@ function ShareLinkModal({ locationId, numbers, initialNumberId, onClose }) {
 
         <div>
           <div className="section-title" style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>Active links</span>
-            {!links.loading && active.length > 0 && <span>{active.length}</span>}
+            <span>Active links{!links.loading && active.length > 0 ? ` · ${active.length}` : ''}</span>
+            {!links.loading && !links.error && (
+              <button type="button" className="nm-linkbtn" onClick={loadLinks}>
+                Refresh
+              </button>
+            )}
           </div>
           {links.loading ? (
             <div className="nm-links">
@@ -1190,10 +1297,7 @@ function ShareLinkModal({ locationId, numbers, initialNumberId, onClose }) {
               ))}
             </div>
           ) : links.error ? (
-            <div className="nm-muted-note">
-              <Icon name="alert" size={14} />
-              {links.error}
-            </div>
+            <LoadError onRetry={loadLinks}>{links.error}</LoadError>
           ) : !active.length ? (
             <div className="nm-muted-note">
               <Icon name="info" size={14} />
@@ -1204,9 +1308,9 @@ function ShareLinkModal({ locationId, numbers, initialNumberId, onClose }) {
               {active.map((l) => (
                 <div className="nm-link" key={l.id}>
                   <div className="grow" style={{ minWidth: 0 }}>
-                    <div className="nm-link-t">{l.label || (l.numberId ? `Re-link ${nameOf(l.numberId)}` : 'New number')}</div>
+                    <div className="nm-link-t">{l.label || (l.numberId ? `Link again: ${nameOf(l.numberId)}` : 'New number')}</div>
                     <div className="nm-link-m">
-                      {l.label && <span>{l.numberId ? `Re-link ${nameOf(l.numberId)}` : 'New number'}</span>}
+                      {l.label && <span>{l.numberId ? `Link again: ${nameOf(l.numberId)}` : 'New number'}</span>}
                       {l.state === 'in_progress' ? <span className="nm-exp live">Scanning now</span> : <span className="nm-exp">{expiresIn(l.expiresAt)}</span>}
                       {l.phoneNumber && <span className="tnum">{formatPhone(l.phoneNumber)}</span>}
                       {l.createdBy && <span>by {typeof l.createdBy === 'object' ? l.createdBy.name || l.createdBy.email || 'a teammate' : l.createdBy}</span>}
@@ -1233,6 +1337,12 @@ function ShareLinkModal({ locationId, numbers, initialNumberId, onClose }) {
         </div>
       </div>
     </Modal>
+    {closeAsk && (
+      <Confirm title="Close without copying the link?" confirmLabel="Close anyway" danger onConfirm={onClose} onClose={() => setCloseAsk(false)}>
+        The full link is only shown once. If you close now, you’ll need to create a new one to share.
+      </Confirm>
+    )}
+    </>
   );
 }
 
@@ -1283,16 +1393,16 @@ function GroupsModal({ n, locationId, onClose, onSetSync, onChanged }) {
   );
   const onCount = state.groups.filter(isOn).length;
 
-  const setSync = async (v) => {
+  const setSync = async (v, extra, quiet) => {
     setSyncBusy(true);
-    const r = await onSetSync(v);
+    const r = await onSetSync(v, extra, quiet);
     setSyncBusy(false);
     if (r !== undefined) setState((x) => ({ ...x, syncGroups: v }));
     return r !== undefined;
   };
 
   const changeMode = async (next) => {
-    if (next === mode) return;
+    if (next === mode || modeBusy) return;
     const prev = mode;
     setMode(next);
     setModeBusy(true);
@@ -1301,7 +1411,7 @@ function GroupsModal({ n, locationId, onClose, onSetSync, onChanged }) {
       next === 'all' ? 'All groups now sync' : 'Only selected groups sync',
     );
     setModeBusy(false);
-    if (!r) {
+    if (r === undefined) {
       setMode(prev);
       return;
     }
@@ -1313,6 +1423,8 @@ function GroupsModal({ n, locationId, onClose, onSetSync, onChanged }) {
   /**
    * One switch per group. Turning one on also turns on the number's group sync (if it was off) and
    * creates the group's CRM contact right away, so it shows up in Conversations before anyone writes.
+   * If sync was off in "All groups" mode, it comes on as "Only selected" — otherwise switching on
+   * one group would start syncing every group this number is in.
    */
   const toggleGroup = async (g, enabled) => {
     setToggling((x) => new Set(x).add(g.jid));
@@ -1322,13 +1434,20 @@ function GroupsModal({ n, locationId, onClose, onSetSync, onChanged }) {
         y.delete(g.jid);
         return y;
       });
-    if (enabled && !syncOn && !(await setSync(true))) return done();
+    if (enabled && !syncOn) {
+      const onlyThis = mode === 'all';
+      if (!(await setSync(true, onlyThis ? { groupMode: 'selected' } : undefined, true))) return done();
+      if (onlyThis) {
+        setMode('selected');
+        setState((x) => ({ ...x, groups: x.groups.map((y) => (y.explicit === true || y.explicit === false ? y : { ...y, enabled: false })) }));
+      }
+    }
     const r = await act(() => gapi.toggle(n.id, g.jid, enabled), enabled ? '' : `“${g.subject || 'Group'}” won’t sync`);
     if (r === undefined) return done();
     setState((x) => ({ ...x, groups: x.groups.map((y) => (y.jid === g.jid ? { ...y, enabled, explicit: enabled } : y)) }));
     if (enabled && !g.mapped) {
       const l = await act(() => gapi.link(g.jid, n.id), `“${g.subject || 'Group'}” is now in Conversations`);
-      if (l) setState((x) => ({ ...x, groups: x.groups.map((y) => (y.jid === g.jid ? { ...y, mapped: true, contactId: l.contactId } : y)) }));
+      if (l !== undefined) setState((x) => ({ ...x, groups: x.groups.map((y) => (y.jid === g.jid ? { ...y, mapped: true, contactId: l?.contactId } : y)) }));
     } else if (enabled) {
       toast(`“${g.subject || 'Group'}” syncs to Conversations`);
     }
@@ -1365,7 +1484,7 @@ function GroupsModal({ n, locationId, onClose, onSetSync, onChanged }) {
               <div className="muted" style={{ fontSize: 12.5 }}>
                 {syncOn
                   ? 'Group messages from this number show up in Conversations, one thread per group.'
-                  : 'Off — group messages stay on the phone. Turn this on, or switch on a group below.'}
+                  : 'Off — group messages stay on the phone. Turn this on, or switch on just the groups you want below.'}
               </div>
             </div>
             {syncBusy && <span className="spinner" style={{ width: 14, height: 14 }} />}
@@ -1424,7 +1543,7 @@ function GroupsModal({ n, locationId, onClose, onSetSync, onChanged }) {
               </div>
             ))}
           </div>
-        ) : state.error ? (
+        ) : state.error && !state.groups.length ? (
           <Empty icon="alert" title="Couldn’t load groups" action={<Button icon="refresh" onClick={() => load(true)}>Try again</Button>}>
             {state.error}
           </Empty>
@@ -1437,6 +1556,9 @@ function GroupsModal({ n, locationId, onClose, onSetSync, onChanged }) {
             {term ? <>Nothing matches “{q}”.</> : 'No groups in this view.'}
           </Empty>
         ) : (
+          <>
+          {/* A failed refresh keeps the list that was already loaded. */}
+          {state.error && <LoadError onRetry={() => load(true)} retrying={refreshing}>{state.error}</LoadError>}
           <div className="grp-list">
             {shown.map((g) => {
               const on = isOn(g);
@@ -1465,6 +1587,7 @@ function GroupsModal({ n, locationId, onClose, onSetSync, onChanged }) {
               );
             })}
           </div>
+          </>
         )}
         <div className="muted grp-foot">
           Each group is one contact in Conversations, tagged <b>whatsapp-group</b>. Replies you send there go to the whole group and count toward this number’s daily limit.

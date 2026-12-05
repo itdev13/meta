@@ -527,7 +527,8 @@ export function SegmentedBar({ parts, format = compact, label = 'Split' }) {
 
   return (
     <div className="viz-seg">
-      <div className="viz-seg-bar" ref={frameRef} role="img" aria-label={name}>
+      {/* group, not img: the focusable parts inside must stay exposed to screen readers */}
+      <div className="viz-seg-bar" ref={frameRef} role="group" aria-label={name}>
         {total === 0 ? (
           <div className="viz-seg-empty" />
         ) : (
@@ -569,7 +570,7 @@ export function SegmentedBar({ parts, format = compact, label = 'Split' }) {
 export function Meter({ value, tone = 'ok', label }) {
   const v = value == null ? 0 : Math.max(0, Math.min(1, value));
   return (
-    <div className={`viz-meter ${tone}`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)} aria-label={label}>
+    <div className={`viz-meter ${tone}`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)} aria-valuetext={value == null ? 'No data' : `${Math.round(v * 100)}%`} aria-label={label}>
       <div style={{ width: `${v * 100}%` }} />
     </div>
   );

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { loc } from '../lib/api';
 import { plural } from '../lib/format';
-import { Banner, Button, Modal, SectionCard, Skeleton, Toggle, useAction } from './ui';
+import { Banner, Button, LoadError, Modal, SectionCard, Skeleton, Toggle, useAction, useDiscardGuard } from './ui';
 import { Icon } from './icons';
+import { useLiveStatus } from '../lib/live';
 
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -12,6 +13,7 @@ export default function AlertsPanel({ locationId }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -27,10 +29,27 @@ export default function AlertsPanel({ locationId }) {
     load();
   }, [load]);
 
+  // A number connecting or dropping changes what's shown here (e.g. whether WhatsApp alerts can be sent).
+  useLiveStatus((evt) => {
+    if (evt.locationId !== locationId) return;
+    if (['connected', 'disconnected', 'logged_out', 'banned', 'replaced', 'paused'].includes(evt.status)) load();
+  });
+
   if (error && !data) {
     return (
       <SectionCard title="Disconnect alerts" icon="bell" tone="warn">
-        <div className="al-body muted">Couldn’t load alert settings: {error}</div>
+        <div className="al-body">
+          <LoadError
+            retrying={retrying}
+            onRetry={async () => {
+              setRetrying(true);
+              await load();
+              setRetrying(false);
+            }}
+          >
+            Couldn’t load alert settings: {error}
+          </LoadError>
+        </div>
       </SectionCard>
     );
   }
@@ -113,7 +132,7 @@ export default function AlertsPanel({ locationId }) {
           )}
           {!data.emailReady && s.emails.length > 0 && (
             <div className="al-warn">
-              <Icon name="alert" size={14} /> Email sending isn’t set up on the server yet, so only WhatsApp alerts go out.
+              <Icon name="alert" size={14} /> Email alerts aren’t switched on for this app yet, so only WhatsApp alerts go out.
             </div>
           )}
         </div>
@@ -123,9 +142,10 @@ export default function AlertsPanel({ locationId }) {
           data={data}
           api={api}
           onClose={() => setEditing(false)}
-          onSaved={(d) => {
-            setData(d);
-            setEditing(false);
+          onSaved={(d, keepOpen) => {
+            if (d) setData(d);
+            else load();
+            if (!keepOpen) setEditing(false);
           }}
         />
       )}
@@ -139,23 +159,39 @@ function AlertsEditor({ data, api, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
+  const [drafts, setDrafts] = useState({}); // list → true while it holds typed text that isn't a chip yet
   const set = (k, v) => setS((x) => ({ ...x, [k]: v }));
+  const setDraft = (k, v) => setDrafts((d) => (!!d[k] === v ? d : { ...d, [k]: v }));
+  const hasDraft = Object.values(drafts).some(Boolean);
   const dirty = JSON.stringify(s) !== JSON.stringify(data.settings);
+  const [requestClose, discardDialog] = useDiscardGuard(dirty || hasDraft, onClose);
 
+  // Leaving a list (to click Save) adds what was typed; if it's still there, it was invalid and
+  // the list is showing why — don't save or test without it.
   const save = async () => {
+    if (hasDraft) return;
     setBusy(true);
     const r = await act(() => api.saveAlerts(s), 'Alert settings saved');
     setBusy(false);
-    if (r) onSaved(r);
+    if (r !== undefined) onSaved(r);
   };
 
   const test = async () => {
+    if (hasDraft) return;
     setTesting(true);
     setTestResult(null);
-    let r = dirty ? await act(() => api.saveAlerts(s)) : data;
-    if (r) r = await act(() => api.testAlert());
+    let r = data;
+    if (dirty) {
+      // The test uses the saved settings, so save first — and say so, and keep the card behind in step.
+      r = await act(() => api.saveAlerts(s), 'Alert settings saved');
+      if (r !== undefined) {
+        if (r?.settings) setS({ ...r.settings });
+        onSaved(r, true);
+      }
+    }
+    if (r !== undefined) r = await act(() => api.testAlert());
     setTesting(false);
-    if (r) setTestResult(r);
+    if (r !== undefined) setTestResult(r || {});
   };
 
   const sendFromNote =
@@ -163,19 +199,22 @@ function AlertsEditor({ data, api, onClose, onSaved }) {
       ? 'Sent from another of your connected numbers, never the one that dropped.'
       : 'Needs a second connected number to send from. With only one linked number, use email.';
 
+  const sent = !!(testResult?.email || testResult?.whatsapp);
+
   return (
+    <>
     <Modal
       title="Disconnect alerts"
       subtitle="Who hears about it when a WhatsApp number stops syncing."
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
-          <Button variant="ghost" icon="send" loading={testing} onClick={test} disabled={!s.emails.length && !s.whatsappTo.length}>
+          <Button variant="ghost" icon="send" loading={testing} onClick={test} disabled={busy || (!s.emails.length && !s.whatsappTo.length && !hasDraft)}>
             Send a test
           </Button>
           <div className="spacer" />
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} disabled={!dirty} onClick={save}>
+          <Button onClick={() => requestClose()}>Cancel</Button>
+          <Button variant="primary" loading={busy} disabled={testing || (!dirty && !hasDraft)} onClick={save}>
             Save
           </Button>
         </>
@@ -186,7 +225,7 @@ function AlertsEditor({ data, api, onClose, onSaved }) {
           <div>
             <div className="t">Send disconnect alerts</div>
             <div className="d">
-              Logouts, restrictions and takeovers alert right away. A dropped connection alerts if it’s still down after {data.graceMinutes} minutes, with a reminder every {data.reminderHours} hours (up to 3).
+              Logouts, restrictions and the number being opened on another device alert right away. A dropped connection alerts if it’s still down after {data.graceMinutes} minutes, with a reminder every {data.reminderHours} hours (up to 3).
             </div>
           </div>
           <Toggle on={s.enabled} onChange={(v) => set('enabled', v)} label="Send disconnect alerts" />
@@ -201,12 +240,13 @@ function AlertsEditor({ data, api, onClose, onSaved }) {
             max={10}
             value={s.emails}
             onChange={(v) => set('emails', v)}
+            onDraft={(v) => setDraft('emails', v)}
             normalize={(v) => v.trim().toLowerCase()}
             validate={(v) => (EMAIL_RE.test(v) ? '' : 'That doesn’t look like an email address.')}
           />
           {!data.emailReady && (
-            <Banner tone="warn" icon="alert" title="Email isn’t set up on the server yet">
-              Addresses are saved, but nothing is emailed until the server’s email settings are added.
+            <Banner tone="warn" icon="alert" title="Email alerts aren’t switched on yet">
+              Addresses are saved, but nothing is emailed until email sending is set up for this app.
             </Banner>
           )}
 
@@ -218,11 +258,13 @@ function AlertsEditor({ data, api, onClose, onSaved }) {
             max={5}
             value={s.whatsappTo}
             onChange={(v) => set('whatsappTo', v)}
+            onDraft={(v) => setDraft('whatsappTo', v)}
             normalize={(v) => {
-              const d = v.replace(/[^\d]/g, '');
+              const d = v.replace(/[^\d]/g, '').replace(/^00/, ''); // 0044… → 44…
               return d ? `+${d}` : '';
             }}
-            validate={(v) => (v.length >= 9 && v.length <= 16 ? '' : 'Use the full number with country code.')}
+            // "+0…" is a local number typed without its country code — it would go nowhere.
+            validate={(v) => (v.length >= 9 && v.length <= 16 && !v.startsWith('+0') ? '' : 'Use the full number with the country code, e.g. +1 512 555 0142.')}
           />
 
           <div className="al-group">
@@ -264,19 +306,26 @@ function AlertsEditor({ data, api, onClose, onSaved }) {
         </fieldset>
 
         {testResult && (
-          <Banner tone={testResult.email || testResult.whatsapp ? 'ok' : 'warn'} icon={testResult.email || testResult.whatsapp ? 'check' : 'alert'} title="Test sent">
+          <Banner tone={sent ? 'ok' : 'warn'} icon={sent ? 'check' : 'alert'} title={sent ? 'Test sent' : 'No test was sent'}>
             {[testResult.email ? `${plural(testResult.email, 'email')}` : '', testResult.whatsapp ? `${plural(testResult.whatsapp, 'WhatsApp message')}` : ''].filter(Boolean).join(' and ') || 'Nothing went out.'}
             {testResult.why ? ` ${testResult.why}` : ''}
           </Banner>
         )}
       </div>
     </Modal>
+    {discardDialog}
+    </>
   );
 }
 
-export function ListEditor({ label, icon, placeholder, hint, max, value, onChange, normalize, validate }) {
+/** onDraft(bool) — optional; told whether the box holds typed text that hasn't been added yet. */
+export function ListEditor({ label, icon, placeholder, hint, max, value, onChange, normalize, validate, onDraft }) {
   const [draft, setDraft] = useState('');
   const [err, setErr] = useState('');
+  useEffect(() => {
+    onDraft?.(!!draft.trim());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft]);
   const add = () => {
     const v = normalize(draft);
     if (!v) return;
@@ -309,6 +358,8 @@ export function ListEditor({ label, icon, placeholder, hint, max, value, onChang
         <input
           value={draft}
           placeholder={value.length ? 'Add another…' : placeholder}
+          aria-label={label}
+          aria-invalid={err ? true : undefined}
           onChange={(e) => {
             setDraft(e.target.value);
             setErr('');

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Icon } from './icons';
 
 const fmtCache = new Map();
@@ -38,13 +38,15 @@ export function describeZone(tz, now = new Date()) {
  * Searchable timezone combobox. value '' means "follow the default" (defaultLabel / defaultZone).
  * groups: [{ label, zones: [...] }]
  */
-export default function TimezonePicker({ value, onChange, groups, defaultLabel = 'Sub-account timezone', defaultZone }) {
+export default function TimezonePicker({ value, onChange, groups, defaultLabel = 'Sub-account timezone', defaultZone, id }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const wrap = useRef(null);
+  const trigger = useRef(null);
   const input = useRef(null);
   const list = useRef(null);
+  const listId = useId();
   const now = useMemo(() => new Date(), [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Flat, filtered option list: [{ kind:'head', label } | { kind:'opt', value, ...describeZone }]
@@ -72,9 +74,16 @@ export default function TimezonePicker({ value, onChange, groups, defaultLabel =
 
   const opts = items.filter((i) => i.kind === 'opt');
 
+  /** Close and clear the search, so the next open starts from the full list. */
+  const close = (refocus) => {
+    setOpen(false);
+    setQ('');
+    if (refocus) trigger.current?.focus();
+  };
+
   useEffect(() => {
     if (!open) return undefined;
-    const h = (e) => !wrap.current?.contains(e.target) && setOpen(false);
+    const h = (e) => !wrap.current?.contains(e.target) && close(false);
     document.addEventListener('mousedown', h);
     setTimeout(() => input.current?.focus(), 0);
     const sel = opts.findIndex((o) => o.value === value);
@@ -91,8 +100,7 @@ export default function TimezonePicker({ value, onChange, groups, defaultLabel =
 
   const choose = (v) => {
     onChange(v);
-    setOpen(false);
-    setQ('');
+    close(true);
   };
 
   const onKey = (e) => {
@@ -107,7 +115,7 @@ export default function TimezonePicker({ value, onChange, groups, defaultLabel =
       if (opts[active]) choose(opts[active].value);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      setOpen(false);
+      close(true);
     }
   };
 
@@ -116,7 +124,16 @@ export default function TimezonePicker({ value, onChange, groups, defaultLabel =
 
   return (
     <div className={`tzp ${open ? 'open' : ''}`} ref={wrap}>
-      <button type="button" className="tzp-trigger" onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open}>
+      <button
+        type="button"
+        ref={trigger}
+        id={id}
+        className="tzp-trigger"
+        onClick={() => (open ? close(false) : setOpen(true))}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Timezone: ${cur.city}${value ? '' : ' (sub-account default)'}`}
+      >
         <span className="tzp-globe">
           <Icon name="clock" size={15} />
         </span>
@@ -136,22 +153,33 @@ export default function TimezonePicker({ value, onChange, groups, defaultLabel =
       </button>
 
       {open && (
-        <div className="tzp-pop" role="listbox">
+        <div className="tzp-pop">
           <div className="tzp-search">
             <Icon name="search" size={15} />
-            <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder="Search city, region or GMT+5:30" />
+            <input
+              ref={input}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={onKey}
+              placeholder="Search city, region or GMT+5:30"
+              aria-label="Search timezones"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls={listId}
+              aria-activedescendant={opts[active] ? `${listId}-${active}` : undefined}
+            />
             {q && (
               <button type="button" className="tzp-clear" onClick={() => setQ('')} aria-label="Clear search">
                 <Icon name="x" size={13} />
               </button>
             )}
           </div>
-          <div className="tzp-list" ref={list}>
+          <div className="tzp-list" ref={list} id={listId} role="listbox" aria-label="Timezones">
             {opts.length === 0 && <div className="tzp-empty">No timezone matches “{q}”</div>}
             {items.map((it, i) => {
               if (it.kind === 'head') {
                 return (
-                  <div key={`h-${it.label}`} className="tzp-head">
+                  <div key={`h-${it.label}`} className="tzp-head" role="presentation">
                     {it.label}
                     <span>{it.count}</span>
                   </div>
@@ -165,6 +193,7 @@ export default function TimezonePicker({ value, onChange, groups, defaultLabel =
                   type="button"
                   key={`o-${it.value || 'default'}-${i}`}
                   data-idx={idx}
+                  id={`${listId}-${idx}`}
                   role="option"
                   aria-selected={selected}
                   className={`tzp-opt ${idx === active ? 'active' : ''} ${selected ? 'selected' : ''} ${it.isDefault ? 'is-default' : ''}`}
@@ -187,7 +216,9 @@ export default function TimezonePicker({ value, onChange, groups, defaultLabel =
               <kbd>↑</kbd>
               <kbd>↓</kbd> to move · <kbd>Enter</kbd> to pick
             </span>
-            <span>{opts.length} zones</span>
+            <span>
+              {opts.filter((o) => !o.isDefault).length} {opts.filter((o) => !o.isDefault).length === 1 ? 'zone' : 'zones'}
+            </span>
           </div>
         </div>
       )}

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { loc } from '../../lib/api';
-import { PageHeader, Pill, SectionCard, Skeleton } from '../../components/ui';
+import { Banner, Button, PageHeader, Pill, SectionCard, Skeleton } from '../../components/ui';
 import { plural } from '../../lib/format';
 import { Icon } from '../../components/icons';
 
@@ -36,9 +36,26 @@ const HOW = [
 
 export default function AutomationsPanel({ locationId }) {
   const [data, setData] = useState(null);
-  useEffect(() => {
-    loc(locationId).automations().then(setData, () => setData({ triggers: {}, actions: {}, active: {} }));
+  const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      setData(await loc(locationId).automations());
+      setFailed(false);
+    } catch {
+      // The lists below are static — keep them, but don't claim "no live workflows".
+      setData((d) => d || { triggers: {}, actions: {}, active: {} });
+      setFailed(true);
+    }
   }, [locationId]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const retry = async () => {
+    setRetrying(true);
+    await load();
+    setRetrying(false);
+  };
 
   const liveTotal = data ? Object.values(data.active || {}).reduce((n, v) => n + (Number(v) || 0), 0) : 0;
   const liveTriggers = data ? Object.keys(TRIGGER_COPY).filter((k) => data.active?.[k]).length : 0;
@@ -54,7 +71,7 @@ export default function AutomationsPanel({ locationId }) {
           </>
         }
         actions={
-          data ? (
+          data && !failed ? (
             <span className={`lc-live-chip ${liveTotal ? 'on' : ''}`}>
               <span className="lc-live-dot" aria-hidden="true" />
               {liveTotal ? `${plural(liveTotal, 'live workflow')} · ${plural(liveTriggers, 'trigger')} in use` : 'No live WhatsApp workflows yet'}
@@ -62,6 +79,21 @@ export default function AutomationsPanel({ locationId }) {
           ) : null
         }
       />
+
+      {failed && (
+        <Banner
+          tone="err"
+          icon="alert"
+          title="Couldn’t check which of your workflows are live"
+          action={
+            <Button size="sm" icon="refresh" loading={retrying} onClick={retry}>
+              Try again
+            </Button>
+          }
+        >
+          The triggers and actions below are still available to use.
+        </Banner>
+      )}
 
       <ol className="lc-how">
         {HOW.map(([icon, t, d], i) => (

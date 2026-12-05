@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { agency } from '../../lib/api';
 import { useLiveStatus } from '../../lib/live';
 import { formatPhone, initials, plural, statusMeta, subscriptionLabel, timeAgo } from '../../lib/format';
-import { Banner, Button, Empty, Menu, Pill, Segmented, Toggle, useAction } from '../../components/ui';
+import { Banner, Button, Confirm, Empty, Menu, Pill, Segmented, Toggle, useAction, useDiscardGuard } from '../../components/ui';
+import { useStoredTab } from '../../lib/nav';
 import { Icon } from '../../components/icons';
 import Topbar from '../../components/Topbar';
 import ConnectNumberModal from '../../components/ConnectNumberModal';
@@ -25,7 +26,7 @@ export default function AgencyApp({ user, context }) {
   const act = useAction();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('subaccounts');
+  const [tab, setTab] = useStoredTab('wa.agency.tab', ['subaccounts', 'analytics', 'policy'], 'subaccounts');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState(new Set());
@@ -33,6 +34,11 @@ export default function AgencyApp({ user, context }) {
   const [linkFor, setLinkFor] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [view, setView] = useState(readView);
+  const [confirm, setConfirm] = useState(null); // { kind: 'disable' | 'decline', s } | { kind: 'bulk', count, numbers }
+  const [pending, setPending] = useState(new Set()); // sub-account ids with a request in flight
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [policyDirty, setPolicyDirty] = useState(false);
+  const [requestLeave, discardDialog] = useDiscardGuard(policyDirty && tab === 'policy', null);
   const [, setTick] = useState(0);
   const isAdmin = context.isAdmin;
 
@@ -82,27 +88,98 @@ export default function AgencyApp({ user, context }) {
     });
   }, [data, query, filter]);
 
+  // Bulk actions only ever touch what's on screen: drop selections the search / filter has hidden.
+  useEffect(() => {
+    setSelected((prev) => {
+      if (!prev.size) return prev;
+      const visible = new Set(rows.map((r) => r.id));
+      const next = new Set([...prev].filter((id) => visible.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [rows]);
+
+  // The "Requests" filter disappears once the last request is handled — don't strand the user on it.
+  const noRequests = !!data && !data.summary.pendingRequests;
+  useEffect(() => {
+    if (noRequests) setFilter((f) => (f === 'requests' ? 'all' : f));
+  }, [noRequests]);
+
+  const refresh = async (force) => {
+    setRefreshing(true);
+    await load(force);
+    setRefreshing(false);
+  };
+
   if (error && !data) {
     return (
       <div className="center-screen">
-        <Empty icon="alert" title="Couldn’t load your agency" action={<Button onClick={() => load()}>Try again</Button>}>
+        <Empty
+          icon="alert"
+          title="Couldn’t load your agency"
+          action={
+            <Button loading={refreshing} onClick={() => refresh()}>
+              Try again
+            </Button>
+          }
+        >
           {error}
         </Empty>
       </div>
     );
   }
 
-  const setAccess = async (s, enabled) => {
+  const markPending = (id, on) =>
+    setPending((prev) => {
+      const n = new Set(prev);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+
+  const applyAccess = async (s, enabled) => {
+    markPending(s.id, true);
     setData((d) => ({ ...d, subAccounts: d.subAccounts.map((x) => (x.id === s.id ? { ...x, allowed: enabled, request: enabled ? null : x.request } : x)) }));
     await act(() => agency.setAccess(s.id, { enabled }), enabled ? `WhatsApp enabled for ${s.name}` : `WhatsApp disabled for ${s.name}`);
+    await load();
+    markPending(s.id, false);
+  };
+
+  // Switching off a sub-account with live numbers stops its messages — ask first.
+  const setAccess = (s, enabled) => (!enabled && s.connected > 0 ? setConfirm({ kind: 'disable', s }) : applyAccess(s, enabled));
+
+  const decline = async (s) => {
+    markPending(s.id, true);
+    await act(() => agency.decline(s.id), 'Request declined');
+    await load();
+    markPending(s.id, false);
+  };
+
+  const runBulk = async (enabled) => {
+    const ids = [...selected];
+    let ok = false;
+    setBulkBusy(true);
+    await act(async () => {
+      const r = await agency.bulkAccess(ids, enabled);
+      ok = true;
+      return r;
+    }, `${enabled ? 'Enabled' : 'Disabled'} ${plural(ids.length, 'sub-account')}`);
+    setBulkBusy(false);
+    if (ok) setSelected(new Set());
     load();
   };
 
-  const bulk = async (enabled) => {
-    const ids = [...selected];
-    await act(() => agency.bulkAccess(ids, enabled), `${enabled ? 'Enabled' : 'Disabled'} ${plural(ids.length, 'sub-account')}`);
-    setSelected(new Set());
-    load();
+  const bulk = (enabled) => {
+    if (enabled) return runBulk(true);
+    const numbers = data.subAccounts.reduce((n, s) => (selected.has(s.id) ? n + s.connected : n), 0);
+    return setConfirm({ kind: 'bulk', count: selected.size, numbers });
+  };
+
+  const changeTab = (next) => {
+    if (next === tab) return;
+    requestLeave(() => {
+      setPolicyDirty(false);
+      setTab(next);
+    });
   };
 
   const summary = data?.summary;
@@ -133,10 +210,8 @@ export default function AgencyApp({ user, context }) {
     onOpen: () => setOpenId(s.id),
     onToggle: (v) => setAccess(s, v),
     onLink: () => setLinkFor(s),
-    onDecline: async () => {
-      await act(() => agency.decline(s.id), 'Request declined');
-      load();
-    },
+    onDecline: () => setConfirm({ kind: 'decline', s }),
+    busy: pending.has(s.id),
   });
   const open = data?.subAccounts.find((s) => s.id === openId);
   const allVisibleSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
@@ -146,7 +221,7 @@ export default function AgencyApp({ user, context }) {
       <Topbar
         crumb="Agency"
         tab={tab}
-        onTab={setTab}
+        onTab={changeTab}
         tabs={[
           { value: 'subaccounts', label: 'Sub-accounts', icon: 'building', count: summary?.pendingRequests || null },
           { value: 'analytics', label: 'Analytics', icon: 'sliders' },
@@ -167,7 +242,7 @@ export default function AgencyApp({ user, context }) {
         ) : tab === 'analytics' ? (
           <AgencyAnalytics subAccounts={data.subAccounts} onOpen={(id) => setOpenId(id)} />
         ) : tab === 'policy' ? (
-          <PolicyPanel settings={data.settings} isAdmin={isAdmin} counts={counts} onSaved={() => load()} />
+          <PolicyPanel settings={data.settings} isAdmin={isAdmin} counts={counts} onSaved={() => load()} onDirtyChange={setPolicyDirty} />
         ) : (
           <div className="ag-page">
             <header className="ag-head">
@@ -183,20 +258,27 @@ export default function AgencyApp({ user, context }) {
                     Synced {timeAgo(data.syncedAt)}
                   </span>
                 )}
-                <Button
-                  icon="refresh"
-                  loading={refreshing}
-                  onClick={async () => {
-                    setRefreshing(true);
-                    await load(true);
-                    setRefreshing(false);
-                  }}
-                >
+                <Button icon="refresh" loading={refreshing} onClick={() => refresh(true)}>
                   Refresh
                 </Button>
                 <ViewToggle value={view} onChange={changeView} />
               </div>
             </header>
+
+            {error && (
+              <Banner
+                tone="err"
+                icon="alert"
+                title={`Couldn’t refresh — showing what loaded ${data.syncedAt ? timeAgo(data.syncedAt) : 'earlier'}`}
+                action={
+                  <Button size="sm" loading={refreshing} onClick={() => refresh()}>
+                    Try again
+                  </Button>
+                }
+              >
+                {error}
+              </Banner>
+            )}
 
             {!data.agencyInstalled && (
               <Banner tone="info" icon="info" title="Install at the agency level to see every sub-account">
@@ -228,7 +310,7 @@ export default function AgencyApp({ user, context }) {
                 v={summary.attention}
                 icon="alert"
                 tone={summary.attention ? 'alert' : 'calm'}
-                h={summary.attention ? 'Logged out or dropped · review' : 'Every number is healthy'}
+                h={summary.attention ? 'Disconnected numbers · click to review' : 'Every number is healthy'}
                 onClick={summary.attention ? () => setFilter('attention') : null}
               />
               <Kpi
@@ -278,7 +360,7 @@ export default function AgencyApp({ user, context }) {
             <div className="ag-toolbar">
               <div className="input-icon ag-search">
                 <Icon name="search" size={15} />
-                <input className="input" placeholder="Search name, email, number…" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <input className="input" aria-label="Search sub-accounts" placeholder="Search name, email, number…" value={query} onChange={(e) => setQuery(e.target.value)} />
                 {query && (
                   <button type="button" className="ag-search-clear" onClick={() => setQuery('')} aria-label="Clear search">
                     <Icon name="x" size={13} />
@@ -380,13 +462,13 @@ export default function AgencyApp({ user, context }) {
         )}
       </main>
 
-      {selected.size > 0 && (
+      {data && tab === 'subaccounts' && selected.size > 0 && (
         <div className="bulkbar">
           <b>{plural(selected.size, 'sub-account')} selected</b>
-          <Button size="sm" variant="secondary" icon="check" onClick={() => bulk(true)}>
+          <Button size="sm" variant="secondary" icon="check" loading={bulkBusy} onClick={() => bulk(true)}>
             Enable WhatsApp
           </Button>
-          <Button size="sm" variant="secondary" icon="lock" onClick={() => bulk(false)}>
+          <Button size="sm" variant="secondary" icon="lock" disabled={bulkBusy} onClick={() => bulk(false)}>
             Disable
           </Button>
           <button className="icon-btn" style={{ color: '#fff' }} onClick={() => setSelected(new Set())} aria-label="Clear selection">
@@ -402,6 +484,7 @@ export default function AgencyApp({ user, context }) {
           onClose={() => setOpenId(null)}
           onChanged={() => load()}
           onToggle={(v) => setAccess(open, v)}
+          busy={pending.has(open.id)}
         />
       )}
       {linkFor && (
@@ -415,6 +498,25 @@ export default function AgencyApp({ user, context }) {
           onLinked={() => load()}
         />
       )}
+      {confirm?.kind === 'disable' && (
+        <Confirm title={`Disable WhatsApp for ${confirm.s.name}?`} confirmLabel="Disable WhatsApp" danger onConfirm={() => applyAccess(confirm.s, false)} onClose={() => setConfirm(null)}>
+          {plural(confirm.s.connected, 'connected number')} will be paused and {confirm.s.connected === 1 ? 'its' : 'their'} messages stop syncing with the CRM
+          until you turn WhatsApp back on. Nothing is unlinked.
+        </Confirm>
+      )}
+      {confirm?.kind === 'bulk' && (
+        <Confirm title={`Disable WhatsApp for ${plural(confirm.count, 'sub-account')}?`} confirmLabel="Disable WhatsApp" danger onConfirm={() => runBulk(false)} onClose={() => setConfirm(null)}>
+          {confirm.numbers > 0
+            ? `${plural(confirm.numbers, 'connected number')} across ${plural(confirm.count, 'sub-account')} will be paused and messages stop syncing with the CRM until you turn WhatsApp back on. Nothing is unlinked.`
+            : `Users in ${confirm.count === 1 ? 'this sub-account' : `these ${confirm.count} sub-accounts`} won’t be able to link numbers or use WhatsApp until you turn it back on.`}
+        </Confirm>
+      )}
+      {confirm?.kind === 'decline' && (
+        <Confirm title={`Decline the request from ${confirm.s.name}?`} confirmLabel="Decline request" danger onConfirm={() => decline(confirm.s)} onClose={() => setConfirm(null)}>
+          WhatsApp stays off for this sub-account. They can ask again later.
+        </Confirm>
+      )}
+      {discardDialog}
     </div>
   );
 }
@@ -531,7 +633,7 @@ function accessMenu(s, isAdmin, { onOpen, onLink, onToggle }) {
 
 const SHOWN_NUMBERS = 3;
 
-function SubCard({ s, isAdmin, selected, onSelect, onOpen, onToggle, onLink, onDecline }) {
+function SubCard({ s, isAdmin, selected, busy, onSelect, onOpen, onToggle, onLink, onDecline }) {
   const sub = subscriptionLabel(s.subscription);
   const shown = s.numbers.slice(0, SHOWN_NUMBERS);
   const more = s.numbers.length - shown.length;
@@ -557,10 +659,10 @@ function SubCard({ s, isAdmin, selected, onSelect, onOpen, onToggle, onLink, onD
           {s.request.message && <p className="ag-req-msg">“{s.request.message}”</p>}
           {isAdmin && (
             <div className="ag-req-actions">
-              <Button size="sm" variant="primary" icon="check" onClick={() => onToggle(true)}>
+              <Button size="sm" variant="primary" icon="check" loading={busy} onClick={() => onToggle(true)}>
                 Approve
               </Button>
-              <Button size="sm" variant="ghost" onClick={onDecline}>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={onDecline}>
                 Decline
               </Button>
             </div>
@@ -611,9 +713,9 @@ function SubCard({ s, isAdmin, selected, onSelect, onOpen, onToggle, onLink, onD
           <div className={`ag-access ${s.allowed ? 'on' : ''}`} onClick={stop}>
             <div className="ag-access-text">
               <span className="ag-access-t">{s.allowed ? 'WhatsApp on' : 'WhatsApp off'}</span>
-              <span className="ag-access-d">{s.override === null ? 'Following agency default' : s.allowed ? 'Enabled by you' : 'Turned off by you'}</span>
+              <span className="ag-access-d">{s.override === null ? 'Agency default' : s.allowed ? 'Enabled by you' : 'Turned off by you'}</span>
             </div>
-            <Toggle on={s.allowed} onChange={onToggle} disabled={!isAdmin} label={`WhatsApp for ${s.name}`} />
+            <Toggle on={s.allowed} onChange={onToggle} disabled={!isAdmin || busy} label={`WhatsApp for ${s.name}`} />
           </div>
         )}
 
@@ -710,7 +812,7 @@ function SubCard({ s, isAdmin, selected, onSelect, onOpen, onToggle, onLink, onD
 
 /* ── List view ───────────────────────────────────────────────── */
 
-function Row({ s, isAdmin, selected, onSelect, onOpen, onToggle, onLink, onDecline }) {
+function Row({ s, isAdmin, selected, busy, onSelect, onOpen, onToggle, onLink, onDecline }) {
   const sub = subscriptionLabel(s.subscription);
   const shown = s.numbers.slice(0, 2);
   const total = s.messages24h.inbound + s.messages24h.outbound;
@@ -724,7 +826,17 @@ function Row({ s, isAdmin, selected, onSelect, onOpen, onToggle, onLink, onDecli
           <AgAvatar name={s.name} src={s.logoUrl} size={34} />
           <div style={{ minWidth: 0 }}>
             <div className="n">
-              {s.name}
+              <button
+                type="button"
+                className="ag-card-name"
+                style={{ fontSize: 'inherit' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpen();
+                }}
+              >
+                {s.name}
+              </button>
               {s.attention > 0 && <span className="ag-attn-dot" title="Needs attention" />}
             </div>
             <div className="s">{s.city || s.email || s.id}</div>
@@ -739,10 +851,10 @@ function Row({ s, isAdmin, selected, onSelect, onOpen, onToggle, onLink, onDecli
             </Pill>
             {isAdmin && (
               <>
-                <Button size="sm" variant="primary" onClick={() => onToggle(true)}>
+                <Button size="sm" variant="primary" loading={busy} onClick={() => onToggle(true)}>
                   Approve
                 </Button>
-                <Button size="sm" variant="ghost" onClick={onDecline}>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={onDecline}>
                   Decline
                 </Button>
               </>
@@ -750,10 +862,10 @@ function Row({ s, isAdmin, selected, onSelect, onOpen, onToggle, onLink, onDecli
           </div>
         ) : (
           <div className="row" style={{ gap: 8 }}>
-            <Toggle on={s.allowed} onChange={onToggle} disabled={!isAdmin} label={`WhatsApp for ${s.name}`} />
+            <Toggle on={s.allowed} onChange={onToggle} disabled={!isAdmin || busy} label={`WhatsApp for ${s.name}`} />
             <span className="ag-row-access">
               {s.allowed ? 'On' : 'Off'}
-              {s.override === null && <span title="Follows your agency default"> · default</span>}
+              {s.override === null && <span> · Agency default</span>}
             </span>
           </div>
         )}

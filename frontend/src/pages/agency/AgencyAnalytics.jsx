@@ -172,7 +172,8 @@ export default function AgencyAnalytics({ subAccounts = [], onOpen }) {
                 <ul className="an-attention">
                   {attention.map(({ r, issues }) => (
                     <li key={r.locationId}>
-                      <button type="button" onClick={() => onOpen?.(r.locationId)}>
+                      {/* Only sub-accounts in the directory have a drawer to open. */}
+                      <button type="button" disabled={!r.sub} style={r.sub ? undefined : { cursor: 'default' }} onClick={() => onOpen?.(r.locationId)}>
                         <Avatar name={nameOf(r.locationId)} src={r.sub?.logoUrl} />
                         <div className="grow">
                           <div className="name">{nameOf(r.locationId)}</div>
@@ -185,7 +186,7 @@ export default function AgencyAnalytics({ subAccounts = [], onOpen }) {
                             ))}
                           </div>
                         </div>
-                        <Icon name="chevron" size={16} />
+                        {r.sub && <Icon name="chevron" size={16} />}
                       </button>
                     </li>
                   ))}
@@ -210,7 +211,13 @@ export default function AgencyAnalytics({ subAccounts = [], onOpen }) {
                   </thead>
                   <tbody>
                     {sorted.map((r, i) => (
-                      <tr key={r.locationId} onClick={() => onOpen?.(r.locationId)} onKeyDown={(e) => e.key === 'Enter' && onOpen?.(r.locationId)} tabIndex={0} style={{ cursor: 'pointer' }}>
+                      <tr
+                        key={r.locationId}
+                        onClick={r.sub ? () => onOpen?.(r.locationId) : undefined}
+                        onKeyDown={r.sub ? (e) => e.key === 'Enter' && onOpen?.(r.locationId) : undefined}
+                        tabIndex={r.sub ? 0 : undefined}
+                        style={r.sub ? { cursor: 'pointer' } : undefined}
+                      >
                         <td className="muted tnum">{i + 1}</td>
                         <td>
                           <div className="row">

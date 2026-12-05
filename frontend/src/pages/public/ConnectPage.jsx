@@ -88,8 +88,11 @@ export default function ConnectPage({ token }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [qrAge, setQrAge] = useState(0);
+  const [stale, setStale] = useState(false); // live updates are failing → what's on screen may be out of date
+  const [retrying, setRetrying] = useState(false);
   const lastQr = useRef(null);
   const slow = useRef(false);
+  const fails = useRef(0);
 
   usePrivatePage(data?.businessName ? `Connect WhatsApp · ${data.businessName}` : 'Connect WhatsApp');
 
@@ -120,6 +123,8 @@ export default function ConnectPage({ token }) {
       try {
         const d = await api.get();
         slow.current = false;
+        fails.current = 0;
+        setStale(false);
         setLoadError('');
         absorb(d);
         if (first) {
@@ -131,7 +136,11 @@ export default function ConnectPage({ token }) {
         }
         return d;
       } catch (err) {
-        if (!fail(err) && first) setLoadError(err.message);
+        if (!fail(err)) {
+          if (first) setLoadError(err.message);
+          // One missed poll is noise; two in a row means the code on screen can't be trusted.
+          else if (err.status !== 429 && (fails.current += 1) >= 2) setStale(true);
+        }
         return null;
       }
     },
@@ -173,6 +182,8 @@ export default function ConnectPage({ token }) {
       const d = await api.start({ method: m, phone: m === 'code' ? phone : undefined });
       lastQr.current = null;
       setQrAge(0);
+      fails.current = 0;
+      setStale(false);
       absorb(d);
       setMethod(m);
       setMode('linking');
@@ -186,11 +197,39 @@ export default function ConnectPage({ token }) {
   const back = async () => {
     setError('');
     setMode('setup');
+    // Busy until the cancel lands, so a quick restart can't be overwritten by its late answer.
+    setBusy(true);
     try {
       absorb(await api.cancel());
     } catch (err) {
       fail(err);
+    } finally {
+      setBusy(false);
     }
+  };
+
+  // After a reload the typed number is gone, so a new pairing code has to start from the form.
+  const retry = () => {
+    if (method === 'code' && !phone.trim()) {
+      setError('');
+      setMode('setup');
+    } else start(method);
+  };
+
+  const copy = async (code) => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(code.replace('-', ''));
+      toast('Code copied');
+    } catch {
+      toast('Couldn’t copy — type the code into WhatsApp instead', 'err');
+    }
+  };
+
+  const reload = async () => {
+    setRetrying(true);
+    await load(true);
+    setRetrying(false);
   };
 
   const business = data?.businessName || '';
@@ -201,14 +240,14 @@ export default function ConnectPage({ token }) {
     body = (
       <StateCard icon="alert" tone="err" title="We couldn’t open this link">
         <p>{loadError}</p>
-        <Button variant="primary" onClick={() => load(true)} icon="refresh">
+        <Button variant="primary" loading={retrying} onClick={reload} icon="refresh">
           Try again
         </Button>
       </StateCard>
     );
   } else if (!data) {
     body = (
-      <div className="sh-card sh-loading">
+      <div className="sh-card sh-loading" role="status" aria-label="Loading">
         <Spinner large />
       </div>
     );
@@ -241,9 +280,10 @@ export default function ConnectPage({ token }) {
         qrAge={qrAge}
         busy={busy}
         error={error}
-        onRetry={() => start(method)}
+        stale={stale}
+        onRetry={retry}
         onBack={back}
-        onCopy={(code) => navigator.clipboard?.writeText(code.replace('-', '')).then(() => toast('Code copied'), () => {})}
+        onCopy={copy}
       />
     );
   }
@@ -423,7 +463,7 @@ function Steps({ method }) {
   );
 }
 
-function Linking({ data, method, isPhone, phone, qrAge, busy, error, onRetry, onBack, onCopy }) {
+function Linking({ data, method, isPhone, phone, qrAge, busy, error, stale, onRetry, onBack, onCopy }) {
   const s = data.status;
   const expired = s === 'qr_expired' || s === 'ready';
   const failed = FAILED.has(s);
@@ -437,7 +477,7 @@ function Linking({ data, method, isPhone, phone, qrAge, busy, error, onRetry, on
           <div>
             <b>{failed ? 'Linking didn’t finish' : 'Code expired'}</b>
             <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-              {data.lastError || (failed ? 'Please try again.' : 'Nobody scanned it in time.')}
+              {data.lastError || (failed ? 'Please try again.' : method === 'qr' ? 'Nobody scanned it in time.' : 'The code wasn’t entered in time.')}
             </div>
           </div>
           <Button variant="primary" size="sm" loading={busy} onClick={onRetry} icon="refresh">
@@ -461,10 +501,23 @@ function Linking({ data, method, isPhone, phone, qrAge, busy, error, onRetry, on
         <button type="button" className="sh-back" onClick={onBack}>
           <Icon name="chevron" size={15} style={{ transform: 'rotate(180deg)' }} /> Change method
         </button>
-        <span className="sh-live">
-          <span className="dot" /> Live
-        </span>
+        {stale ? (
+          <span className="sh-live" style={{ color: 'var(--ink-3)' }}>
+            Reconnecting…
+          </span>
+        ) : (
+          <span className="sh-live">
+            <span className="dot" /> Live
+          </span>
+        )}
       </div>
+
+      {stale && (
+        <div className="sh-note warn" role="status">
+          <Icon name="alert" size={16} />
+          <span>We’ve lost the connection, so this page may be out of date. Check your internet — it will update by itself once you’re back online.</span>
+        </div>
+      )}
 
       <div className="sh-linking-grid">
         <div className="sh-code-col">
@@ -494,7 +547,7 @@ function Linking({ data, method, isPhone, phone, qrAge, busy, error, onRetry, on
               {isPhone && (
                 <div className="sh-note" style={{ marginTop: 14 }}>
                   <Icon name="info" size={16} />
-                  <span>Scan this from another phone screen, or go back and use your phone number.</span>
+                  <span>Open this page on another device to scan the code, or go back and use your phone number instead.</span>
                 </div>
               )}
             </>
@@ -503,7 +556,7 @@ function Linking({ data, method, isPhone, phone, qrAge, busy, error, onRetry, on
               {s === 'pairing' && data.pairingCode ? (
                 <>
                   <div className="section-title">Your pairing code</div>
-                  <div className="pair-code sh-pair-code" aria-label={`Pairing code ${data.pairingCode}`}>
+                  <div className="pair-code sh-pair-code" role="group" aria-label={`Pairing code ${data.pairingCode}`}>
                     {data.pairingCode.split('').map((c, i) => (c === '-' ? <span key={i} className="sep">–</span> : <span key={i}>{c}</span>))}
                   </div>
                   <Button size="sm" variant="ghost" icon="copy" onClick={() => onCopy(data.pairingCode)}>

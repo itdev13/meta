@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { consentApi } from '../../lib/api-consent';
 import { formatPhone, plural, timeAgo } from '../../lib/format';
-import { Avatar, Banner, Button, Drawer, Empty, EmptyState, Field, KpiGrid, KpiSkeleton, KpiTile, Modal, PageHeader, Pill, Segmented, Skeleton, Toggle, useAction, useToast } from '../../components/ui';
+import { Avatar, Banner, Button, Drawer, Empty, EmptyState, Field, KpiGrid, KpiSkeleton, KpiTile, LoadError, Modal, PageHeader, Pill, Segmented, Skeleton, Toggle, useAction, useDiscardGuard, useToast } from '../../components/ui';
 import { Icon } from '../../components/icons';
 
 const STATUS = {
@@ -51,7 +51,7 @@ function pct(v) {
   return `${p < 10 ? p.toFixed(1) : Math.round(p)}%`;
 }
 
-export default function ConsentPanel({ locationId }) {
+export default function ConsentPanel({ locationId, onDirtyChange }) {
   const capi = useMemo(() => consentApi(locationId), [locationId]);
   const [stats, setStats] = useState(null);
   const [settings, setSettings] = useState(null);
@@ -61,11 +61,27 @@ export default function ConsentPanel({ locationId }) {
   const [exporting, setExporting] = useState(false);
   const [csv, setCsv] = useState(null);
   const [recordOpen, setRecordOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const act = useAction();
+  // Leaving the Settings view with unsaved edits asks first.
+  const [requestLeave, discardDialog] = useDiscardGuard(view === 'settings' && settingsDirty);
+  // Tell the page too, so leaving for another top-level tab asks first.
+  useEffect(() => {
+    onDirtyChange?.(view === 'settings' && settingsDirty);
+  }, [view, settingsDirty, onDirtyChange]);
+  const changeView = (next) => {
+    if (next === view) return;
+    requestLeave(() => {
+      setSettingsDirty(false);
+      setView(next);
+    });
+  };
 
   const loadStats = useCallback(async () => {
     try {
       setStats(await capi.stats());
+      setError('');
     } catch (err) {
       setError(err.message);
     }
@@ -86,9 +102,11 @@ export default function ConsentPanel({ locationId }) {
     load();
   }, [load]);
 
-  const refreshAll = () => {
-    loadStats();
+  const refreshAll = async () => {
     setListKey((k) => k + 1);
+    setRefreshing(true);
+    await loadStats();
+    setRefreshing(false);
   };
 
   const doExport = async () => {
@@ -114,7 +132,7 @@ export default function ConsentPanel({ locationId }) {
         description="Who agreed to hear from you on WhatsApp, who unsubscribed, and the full audit trail behind every change."
         actions={
           <>
-            <Button icon="refresh" onClick={refreshAll}>
+            <Button icon="refresh" loading={refreshing} onClick={refreshAll}>
               Refresh
             </Button>
             <Button icon="arrowOut" loading={exporting} onClick={doExport}>
@@ -124,6 +142,21 @@ export default function ConsentPanel({ locationId }) {
         }
       />
 
+      {error && settings && (
+        <Banner
+          tone="err"
+          icon="alert"
+          title="Couldn’t refresh — showing the last loaded figures"
+          action={
+            <Button size="sm" icon="refresh" loading={refreshing} onClick={refreshAll}>
+              Try again
+            </Button>
+          }
+        >
+          {error}
+        </Banner>
+      )}
+
       {stats ? <ConsentStats stats={stats} /> : <StatsSkeleton />}
 
       {settings ? <Explainer settings={settings} /> : <Skeleton h={128} r={16} />}
@@ -131,7 +164,7 @@ export default function ConsentPanel({ locationId }) {
       <div className="cs-switch">
         <Segmented
           value={view}
-          onChange={setView}
+          onChange={changeView}
           options={[
             { value: 'contacts', label: 'Contacts', icon: 'users', count: stats?.total ?? null },
             { value: 'settings', label: 'Settings', icon: 'settings' },
@@ -154,6 +187,7 @@ export default function ConsentPanel({ locationId }) {
           <SettingsCard
             capi={capi}
             settings={settings}
+            onDirtyChange={setSettingsDirty}
             onSaved={(s) => {
               setSettings(s);
             }}
@@ -162,6 +196,7 @@ export default function ConsentPanel({ locationId }) {
           <Skeleton h={420} r={16} />
         ))}
 
+      {discardDialog}
       {csv && <ExportModal csv={csv} onClose={() => setCsv(null)} />}
       {recordOpen && (
         <RecordConsentModal
@@ -321,6 +356,7 @@ function ContactsCard({ capi, stats, refreshKey, onChanged, onRecord }) {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q.trim()), 300);
@@ -332,6 +368,7 @@ function ContactsCard({ capi, stats, refreshKey, onChanged, onRecord }) {
   useEffect(() => {
     let live = true;
     setLoading(true);
+    setErr('');
     capi
       .contacts({ status, q: debounced, page, limit: 25 })
       .then((d) => {
@@ -344,7 +381,7 @@ function ContactsCard({ capi, stats, refreshKey, onChanged, onRecord }) {
     return () => {
       live = false;
     };
-  }, [capi, status, debounced, page, refreshKey]);
+  }, [capi, status, debounced, page, refreshKey, retryKey]);
 
   const c = stats?.counts;
   const items = data?.items || [];
@@ -354,7 +391,7 @@ function ContactsCard({ capi, stats, refreshKey, onChanged, onRecord }) {
       <div className="toolbar lc-toolbar">
         <div className="input-icon cs-search">
           <Icon name="search" size={15} />
-          <input className="input" placeholder="Search name or phone" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="input" placeholder="Search name or phone" aria-label="Search contacts by name or phone" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <Segmented
           value={status}
@@ -372,8 +409,22 @@ function ContactsCard({ capi, stats, refreshKey, onChanged, onRecord }) {
         </Button>
       </div>
 
+      {err && data && (
+        <LoadError onRetry={() => setRetryKey((k) => k + 1)} retrying={loading}>
+          Couldn’t load this list, so what’s shown below may be out of date. {err}
+        </LoadError>
+      )}
+
       {err && !data ? (
-        <Empty icon="alert" title="Couldn’t load contacts">
+        <Empty
+          icon="alert"
+          title="Couldn’t load contacts"
+          action={
+            <Button icon="refresh" loading={loading} onClick={() => setRetryKey((k) => k + 1)}>
+              Try again
+            </Button>
+          }
+        >
           {err}
         </Empty>
       ) : !data && loading ? (
@@ -405,7 +456,17 @@ function ContactsCard({ capi, stats, refreshKey, onChanged, onRecord }) {
                 {items.map((r) => {
                   const st = STATUS[r.status] || STATUS.unknown;
                   return (
-                    <tr key={r._id} className="cs-row" onClick={() => setOpen(r)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(r)}>
+                    <tr
+                      key={r._id}
+                      className="cs-row"
+                      onClick={() => setOpen(r)}
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter' && e.key !== ' ') return;
+                        e.preventDefault();
+                        setOpen(r);
+                      }}
+                    >
                       <td>
                         <div className="row name-cell">
                           <Avatar name={r.name || r.phone} />
@@ -521,7 +582,7 @@ function ContactDrawer({ capi, row, onClose, onChanged }) {
           <div className="v">{METHOD[contact.lastMethod] || '—'}</div>
         </div>
         <div>
-          <div className="k">GHL contact</div>
+          <div className="k">CRM contact</div>
           <div className="v mono cs-id" title={contact.contactId || ''}>
             {contact.contactId || 'Not linked yet'}
           </div>
@@ -541,9 +602,7 @@ function ContactDrawer({ capi, row, onClose, onChanged }) {
       <div>
         <div className="section-title">Consent log</div>
         {err && !log ? (
-          <Banner tone="err" icon="alert" title="Couldn’t load the log">
-            {err}
-          </Banner>
+          <LoadError onRetry={load}>Couldn’t load the log. {err}</LoadError>
         ) : !log ? (
           <div className="stack">
             {[0, 1, 2].map((i) => (
@@ -621,6 +680,7 @@ function ManualChangeForm({ current, onSubmit }) {
 
   const same = status === current;
   const ok = note.trim().length >= 3;
+  const hint = [same ? `Already ${STATUS[current]?.label.toLowerCase()}, so this will only add a note to the log.` : '', ok ? '' : 'Add a short reason (at least 3 characters) to continue.'].filter(Boolean).join(' ');
 
   return (
     <div className="card card-pad stack cs-manual">
@@ -643,7 +703,7 @@ function ManualChangeForm({ current, onSubmit }) {
           Only opt someone back in if they asked you to. This customer unsubscribed.
         </Banner>
       )}
-      <Field label="Reason (required)" hint={same ? `Already ${STATUS[current]?.label.toLowerCase()}, so this will only add a note to the log.` : undefined}>
+      <Field label="Reason (required)" hint={hint || undefined}>
         <textarea
           className="textarea"
           value={note}
@@ -654,17 +714,17 @@ function ManualChangeForm({ current, onSubmit }) {
       </Field>
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         <Button
-          variant={status === 'opted_out' ? 'danger-solid' : 'primary'}
+          variant={status === 'opted_out' && !same ? 'danger-solid' : 'primary'}
           loading={busy}
           disabled={!ok}
           onClick={async () => {
             setBusy(true);
-            const r = await act(() => onSubmit(status, note.trim()), status === 'opted_out' ? 'Contact opted out' : 'Contact opted in');
+            const r = await act(() => onSubmit(status, note.trim()), same ? 'Note added to the log' : status === 'opted_out' ? 'Contact opted out' : 'Contact opted in');
             setBusy(false);
             if (r) setNote('');
           }}
         >
-          {status === 'opted_out' ? 'Opt out contact' : 'Opt in contact'}
+          {same ? 'Add note to log' : status === 'opted_out' ? 'Opt out contact' : 'Opt in contact'}
         </Button>
       </div>
     </div>
@@ -677,7 +737,9 @@ function RecordConsentModal({ capi, onClose, onDone }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const act = useAction();
-  const ok = phone.replace(/[^\d]/g, '').length >= 6 && note.trim().length >= 3;
+  const [touched, setTouched] = useState(false);
+  const phoneOk = phone.replace(/[^\d]/g, '').length >= 6;
+  const ok = phoneOk && note.trim().length >= 3;
 
   return (
     <Modal
@@ -706,8 +768,8 @@ function RecordConsentModal({ capi, onClose, onDone }) {
       }
     >
       <div className="stack" style={{ gap: 16 }}>
-        <Field label="Phone number" hint="Include the country code, for example +1 415 555 0100.">
-          <input className="input" value={phone} placeholder="+1 415 555 0100" onChange={(e) => setPhone(e.target.value)} autoFocus />
+        <Field label="Phone number" hint="Include the country code, for example +1 415 555 0100." error={touched && !phoneOk ? 'Enter the full number, including the country code.' : undefined}>
+          <input className="input" value={phone} placeholder="+1 415 555 0100" onChange={(e) => setPhone(e.target.value)} onBlur={() => setTouched(true)} autoFocus />
         </Field>
         <Field label="Consent">
           <Segmented
@@ -719,7 +781,7 @@ function RecordConsentModal({ capi, onClose, onDone }) {
             ]}
           />
         </Field>
-        <Field label="Reason (required)">
+        <Field label="Reason (required)" hint="At least 3 characters. Saved to the consent log.">
           <textarea className="textarea" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Asked by email on 4 Nov to stop WhatsApp messages." />
         </Field>
       </div>
@@ -729,7 +791,7 @@ function RecordConsentModal({ capi, onClose, onDone }) {
 
 // ── Settings ──────────────────────────────────────────────────────
 
-function SettingsCard({ capi, settings, onSaved }) {
+function SettingsCard({ capi, settings, onSaved, onDirtyChange }) {
   const initial = useMemo(() => pickSettings(settings), [settings]);
   const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -740,6 +802,18 @@ function SettingsCard({ capi, settings, onSaved }) {
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const overlap = form.optOutKeywords.filter((k) => form.optInKeywords.includes(k));
+  // Same checks the server makes, shown next to the field instead of in a passing toast.
+  const problems = {
+    optOutKeywords: form.optOutKeywords.length ? '' : 'Keep at least one opt-out keyword (for example STOP).',
+    optOutReply: form.optOutReplyEnabled && !String(form.optOutReply || '').trim() ? 'Write the confirmation, or switch it off.' : '',
+    optInReply: form.optInReplyEnabled && !String(form.optInReply || '').trim() ? 'Write the confirmation, or switch it off.' : '',
+    optOutTag: form.tagOnOptOut && !String(form.optOutTag || '').trim() ? 'Enter the tag to add, or switch tagging off.' : '',
+  };
+  const invalid = overlap.length > 0 || Object.values(problems).some(Boolean);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   const save = async () => {
     setBusy(true);
@@ -765,6 +839,7 @@ function SettingsCard({ capi, settings, onSaved }) {
             onChange={set('optOutKeywords')}
             defaults={DEFAULT_OUT}
             hint="Always handled first: the message is not passed to auto-replies."
+            error={problems.optOutKeywords}
           />
           <KeywordEditor
             label="Resubscribe (opt-in)"
@@ -772,7 +847,7 @@ function SettingsCard({ capi, settings, onSaved }) {
             value={form.optInKeywords}
             onChange={set('optInKeywords')}
             defaults={DEFAULT_IN}
-            hint="Consumed and confirmed only when the sender had unsubscribed; otherwise the message flows normally."
+            hint="Only counts when the sender had unsubscribed: they’re opted back in and get the confirmation. From anyone else it’s treated as a normal message."
           />
         </div>
         {overlap.length > 0 && (
@@ -795,6 +870,7 @@ function SettingsCard({ capi, settings, onSaved }) {
             onEnabled={set('optOutReplyEnabled')}
             text={form.optOutReply}
             onText={set('optOutReply')}
+            error={problems.optOutReply}
           />
           <ReplyEditor
             title="When someone resubscribes"
@@ -802,6 +878,7 @@ function SettingsCard({ capi, settings, onSaved }) {
             onEnabled={set('optInReplyEnabled')}
             text={form.optInReply}
             onText={set('optInReply')}
+            error={problems.optInReply}
           />
         </div>
       </div>
@@ -823,7 +900,7 @@ function SettingsCard({ capi, settings, onSaved }) {
               <div className="t">A customer messaging first counts as opt-in</div>
               <div className="d">Logged once, the first time an unknown contact writes to you.</div>
             </div>
-            <Toggle on={form.implicitOptInOnInbound} onChange={set('implicitOptInOnInbound')} label="Implicit opt-in on inbound" />
+            <Toggle on={form.implicitOptInOnInbound} onChange={set('implicitOptInOnInbound')} label="Count a customer who messages first as opted in" />
           </div>
           <div className="setting-row">
             <div className="grow">
@@ -836,7 +913,14 @@ function SettingsCard({ capi, settings, onSaved }) {
                   maxLength={60}
                   onChange={(e) => set('optOutTag')(e.target.value)}
                   placeholder="whatsapp-opted-out"
+                  aria-label="Tag to add when a contact unsubscribes"
+                  aria-invalid={problems.optOutTag ? true : undefined}
                 />
+              )}
+              {problems.optOutTag && (
+                <div className="hint err" role="alert" style={{ marginTop: 6, fontSize: 12 }}>
+                  {problems.optOutTag}
+                </div>
               )}
             </div>
             <Toggle on={form.tagOnOptOut} onChange={set('tagOnOptOut')} label="Tag contacts on opt-out" />
@@ -853,11 +937,11 @@ function SettingsCard({ capi, settings, onSaved }) {
       {dirty && (
         <div className="cs-savebar">
           <Icon name="info" size={16} />
-          <span className="grow">You have unsaved changes</span>
+          <span className="grow">{invalid ? 'Fix the highlighted fields to save' : 'You have unsaved changes'}</span>
           <Button variant="ghost" size="sm" onClick={() => setForm(initial)} disabled={busy}>
             Discard
           </Button>
-          <Button variant="primary" size="sm" loading={busy} disabled={overlap.length > 0} onClick={save}>
+          <Button variant="primary" size="sm" loading={busy} disabled={invalid} onClick={save}>
             Save changes
           </Button>
         </div>
@@ -866,9 +950,10 @@ function SettingsCard({ capi, settings, onSaved }) {
   );
 }
 
-function KeywordEditor({ label, tone, value, onChange, defaults, hint }) {
+function KeywordEditor({ label, tone, value, onChange, defaults, hint, error }) {
   const [draft, setDraft] = useState('');
   const ref = useRef(null);
+  const inputId = useId();
   const isDefault = value.length === defaults.length && value.every((k) => defaults.includes(k));
 
   const add = (raw) => {
@@ -884,7 +969,7 @@ function KeywordEditor({ label, tone, value, onChange, defaults, hint }) {
   return (
     <div className="field">
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <label>{label}</label>
+        <label htmlFor={inputId}>{label}</label>
         {!isDefault && (
           <button type="button" className="cs-link" onClick={() => onChange([...defaults])}>
             Reset to defaults
@@ -902,6 +987,8 @@ function KeywordEditor({ label, tone, value, onChange, defaults, hint }) {
         ))}
         <input
           ref={ref}
+          id={inputId}
+          aria-invalid={error ? true : undefined}
           value={draft}
           placeholder={value.length ? 'Add…' : 'Type a word and press Enter'}
           onChange={(e) => (e.target.value.includes(',') ? add(e.target.value) : setDraft(e.target.value))}
@@ -916,21 +1003,41 @@ function KeywordEditor({ label, tone, value, onChange, defaults, hint }) {
           onBlur={() => draft && add(draft)}
         />
       </div>
-      {hint && <div className="hint">{hint}</div>}
+      {error ? (
+        <div className="hint err" role="alert">
+          {error}
+        </div>
+      ) : (
+        hint && <div className="hint">{hint}</div>
+      )}
     </div>
   );
 }
 
-function ReplyEditor({ title, enabled, onEnabled, text, onText }) {
+function ReplyEditor({ title, enabled, onEnabled, text, onText, error }) {
   return (
     <div className={`cs-reply ${enabled ? '' : 'off'}`}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <div style={{ fontWeight: 650 }}>{title}</div>
         <Toggle on={enabled} onChange={onEnabled} label={title} />
       </div>
-      <textarea className="textarea" value={text} maxLength={1000} disabled={!enabled} onChange={(e) => onText(e.target.value)} />
+      <textarea
+        className="textarea"
+        value={text}
+        maxLength={1000}
+        disabled={!enabled}
+        placeholder={enabled ? 'Write a short confirmation…' : 'Switched off — no confirmation is sent'}
+        aria-label={`${title}: confirmation message`}
+        aria-invalid={error ? true : undefined}
+        onChange={(e) => onText(e.target.value)}
+      />
+      {error && (
+        <div className="hint err" role="alert" style={{ fontSize: 12 }}>
+          {error}
+        </div>
+      )}
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <div className="cs-bubble">{text || 'Write a short confirmation…'}</div>
+        {text ? <div className="cs-bubble">{text}</div> : <span />}
         <span className="muted tnum" style={{ fontSize: 11.5, alignSelf: 'flex-end' }}>
           {text.length}/1000
         </span>

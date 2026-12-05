@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Banner, Button, PageHeader, Pill } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { plural } from '../../lib/format';
@@ -7,13 +8,16 @@ const PERKS = ['Two-way sync with Conversations', 'Workflow triggers & actions',
 function currentSummary(sub, access) {
   if (!sub?.required) return { tone: 'ok', icon: 'check', t: 'WhatsApp is included', d: 'No plan is needed for this account.' };
   if (sub.isTrial) return { tone: 'info', icon: 'clock', t: `Free trial · ${plural(sub.trialDaysLeft, 'day')} left`, d: 'Pick a plan below to keep your numbers connected after the trial.' };
-  if (sub.status === 'active') return { tone: 'ok', icon: 'check', t: `${sub.plan?.name || 'Active'} plan`, d: `Up to ${plural(access.numberLimit ?? access.planNumberLimit ?? 0, 'number')} on this account.` };
+  if (sub.status === 'active') {
+    const limit = access.numberLimit ?? access.planNumberLimit;
+    return { tone: 'ok', icon: 'check', t: `${sub.plan?.name || 'Active'} plan`, d: limit ? `Up to ${plural(limit, 'number')} on this account.` : 'Your plan is active.' };
+  }
   if (sub.status === 'past_due') return { tone: 'err', icon: 'alert', t: 'Payment failed', d: 'Sending is paused until billing is fixed in your CRM.' };
   return { tone: 'warn', icon: 'card', t: 'No active plan', d: 'Incoming messages still sync. Choose a plan to send from the CRM and workflows.' };
 }
 
 export default function PlansPanel({ sub, plans, access }) {
-  const open = (url) => url && window.open(url, '_blank', 'noopener');
+  const [opened, setOpened] = useState(false);
   const agencyCapped = access.agencyNumberLimit != null && access.agencyNumberLimit < access.planNumberLimit;
   const cur = currentSummary(sub, access);
   return (
@@ -51,6 +55,11 @@ export default function PlansPanel({ sub, plans, access }) {
           Upgrading your plan won’t raise this — ask your agency if you need more.
         </Banner>
       )}
+      {opened && (
+        <Banner tone="info" icon="external" title="Finish choosing your plan in the new tab">
+          When you’re done, come back and reload this page to see your new plan. If no tab opened, allow pop-ups for this page and try again.
+        </Banner>
+      )}
       <div className="plans lc-plans">
         {plans.map((p) => {
           const current = p.isCurrent && sub?.entitled;
@@ -84,10 +93,21 @@ export default function PlansPanel({ sub, plans, access }) {
                   <Button className="grow" style={{ width: '100%' }} disabled>
                     Your plan
                   </Button>
-                ) : (
-                  <Button variant="primary" style={{ width: '100%' }} icon="external" onClick={() => open(p.url)} disabled={!p.url}>
+                ) : p.url ? (
+                  // A real link: it still opens when the CRM frame blocks script-opened tabs.
+                  <a className="btn btn-primary" style={{ width: '100%', textDecoration: 'none' }} href={p.url} target="_blank" rel="noopener noreferrer" onClick={() => setOpened(true)}>
+                    <Icon name="external" size={16} />
                     {sub?.status === 'active' ? 'Switch plan' : 'Choose plan'}
-                  </Button>
+                  </a>
+                ) : (
+                  <>
+                    <Button variant="primary" style={{ width: '100%' }} icon="external" disabled>
+                      {sub?.status === 'active' ? 'Switch plan' : 'Choose plan'}
+                    </Button>
+                    <div className="muted" style={{ marginTop: 6, fontSize: 12, textAlign: 'center' }}>
+                      This plan can’t be selected here right now.
+                    </div>
+                  </>
                 )}
               </div>
             </div>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { loc } from "../lib/api";
 import { formatPhone, timeAgo } from "../lib/format";
-import { Button, EmptyState, Pill, Skeleton } from "./ui";
+import { Button, EmptyState, LoadError, Pill, Skeleton, useToast } from "./ui";
 import { Icon } from "./icons";
 
 const SOURCE = {
@@ -50,18 +50,26 @@ export default function ActivityFeed({
   const [rows, setRows] = useState(null);
   const [more, setMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const toast = useToast();
   const label = (id) => {
     const n = numbers.find((x) => x.id === id);
     return n ? n.label || formatPhone(n.phoneNumber) : "";
   };
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
       const r = await loc(locationId).activity({ limit });
       setRows(r);
       setMore(r.length === limit);
-    } catch {
-      setRows([]);
+      setError("");
+    } catch (err) {
+      // Keep whatever is already on screen; a failed load must not read as "no messages".
+      setError(err.message || "Couldn’t load messages.");
+    } finally {
+      setLoading(false);
     }
   }, [locationId, limit]);
 
@@ -78,11 +86,20 @@ export default function ActivityFeed({
       });
       setRows((x) => [...x, ...r]);
       setMore(r.length === limit);
+    } catch (err) {
+      toast(err.message || "Couldn’t load older messages", "err");
     } finally {
       setLoadingMore(false);
     }
   };
 
+  if (!rows && error) {
+    return (
+      <LoadError onRetry={load} retrying={loading}>
+        Couldn’t load messages. {error}
+      </LoadError>
+    );
+  }
   if (!rows) {
     return (
       <div className="lc-feed-sk" aria-busy="true">
@@ -117,6 +134,11 @@ export default function ActivityFeed({
 
   return (
     <div className={`af ${compact ? "af-compact" : ""}`}>
+      {error && (
+        <LoadError onRetry={load} retrying={loading}>
+          Couldn’t refresh — showing earlier messages. {error}
+        </LoadError>
+      )}
       <div className="af-scroll">
         <table className="af-table">
           <thead>

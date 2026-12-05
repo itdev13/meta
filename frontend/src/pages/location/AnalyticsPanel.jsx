@@ -176,6 +176,7 @@ export default function AnalyticsPanel({ locationId, numbers = [], onGoNumbers }
   const { totals, rates, replies, responseTime, contacts } = data;
   const isEmpty = totals.inbound + totals.outbound === 0;
   const words = RANGE_WORDS[data.range];
+  const selected = sessionId ? numbers.find((n) => n.id === sessionId) : null;
 
   return (
     <div className="lc-an">
@@ -185,6 +186,17 @@ export default function AnalyticsPanel({ locationId, numbers = [], onGoNumbers }
           <Banner tone="err" icon="alert" title="Couldn’t refresh — showing the last loaded figures">
             {error.message}
           </Banner>
+        )}
+
+        {sessionId && (
+          <div className="row wrap" style={{ gap: 8 }}>
+            <span className="muted" style={{ fontSize: 13 }}>
+              Showing one number{selected ? `: ${numberName(selected)}` : ''}
+            </span>
+            <Button size="sm" variant="ghost" icon="x" onClick={() => setSessionId('')}>
+              Show all numbers
+            </Button>
+          </div>
         )}
 
         {isEmpty ? (
@@ -222,7 +234,7 @@ export default function AnalyticsPanel({ locationId, numbers = [], onGoNumbers }
                 label="First response"
                 icon="clock"
                 value={fmtDuration(responseTime.medianMs)}
-                unit={responseTime.medianMs != null ? 'median' : null}
+                unit={responseTime.medianMs != null ? 'typical' : null}
                 sub={responseTime.p90Ms != null ? `90% within ${fmtDuration(responseTime.p90Ms)}` : 'No replies from your team yet'}
               />
             </div>
@@ -252,17 +264,17 @@ export default function AnalyticsPanel({ locationId, numbers = [], onGoNumbers }
                 <CardHead title="Responsiveness" icon="bolt" sub="How quickly someone answers a waiting customer (within 24h)" />
                 <dl className="an-facts">
                   <div>
-                    <dt>Median · team</dt>
+                    <dt>Typical reply time · team</dt>
                     <dd>{fmtDuration(responseTime.medianMs)}</dd>
                     <span>CRM agents and phone replies</span>
                   </div>
                   <div>
-                    <dt>Median · incl. automations</dt>
+                    <dt>Typical reply time · incl. automations</dt>
                     <dd>{fmtDuration(responseTime.all.medianMs)}</dd>
                     <span>Counts workflows and auto-replies</span>
                   </div>
                   <div>
-                    <dt>90th percentile</dt>
+                    <dt>Slowest 10% take longer than</dt>
                     <dd>{fmtDuration(responseTime.p90Ms)}</dd>
                     <span>{fmtInt(responseTime.samples)} answered chats</span>
                   </div>
@@ -287,7 +299,7 @@ export default function AnalyticsPanel({ locationId, numbers = [], onGoNumbers }
                         <th className="num">Sent</th>
                         <th className="num">Delivery</th>
                         <th className="num">Reply rate</th>
-                        <th className="num">Median response</th>
+                        <th className="num">Typical reply time</th>
                         <th className="num">Failed</th>
                       </tr>
                     </thead>
@@ -299,7 +311,11 @@ export default function AnalyticsPanel({ locationId, numbers = [], onGoNumbers }
                           <tr
                             key={n.sessionId}
                             onClick={linked ? () => setSessionId(n.sessionId) : undefined}
-                            onKeyDown={(e) => linked && e.key === 'Enter' && setSessionId(n.sessionId)}
+                            onKeyDown={(e) => {
+                              if (!linked || (e.key !== 'Enter' && e.key !== ' ')) return;
+                              e.preventDefault();
+                              setSessionId(n.sessionId);
+                            }}
                             tabIndex={linked ? 0 : undefined}
                             style={{ cursor: linked ? 'pointer' : 'default' }}
                           >
@@ -340,8 +356,8 @@ export default function AnalyticsPanel({ locationId, numbers = [], onGoNumbers }
 
             <div className="an-grid-2">
               <section className="card an-card">
-                <CardHead title="Top keywords" icon="zap" sub="Incoming messages that matched a keyword rule" />
-                <BarList items={data.keywords.map((k) => ({ key: k.keyword, label: k.keyword, value: k.count }))} emptyText="No keyword rules matched in this period." label="Top keywords" />
+                <CardHead title="Top keywords" icon="zap" sub="Incoming messages that triggered a keyword rule" />
+                <BarList items={data.keywords.map((k) => ({ key: k.keyword, label: k.keyword, value: k.count }))} emptyText="No keyword rules were triggered in this period." label="Top keywords" />
               </section>
               <section className="card an-card">
                 <CardHead

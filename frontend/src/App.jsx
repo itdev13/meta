@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { onSessionExpired, startSession } from './lib/api';
-import { Button, Empty, ToastProvider } from './components/ui';
+import { Button, Empty, OfflineNotice, ToastProvider } from './components/ui';
 import BootSplash from './components/BootSplash';
 import AgencyApp from './pages/agency/AgencyApp';
 import LocationApp from './pages/location/LocationApp';
@@ -18,6 +18,7 @@ export default function App() {
   if (CONNECT_MATCH) {
     return (
       <ToastProvider>
+        <OfflineNotice />
         <ConnectPage token={CONNECT_MATCH[1]} />
       </ToastProvider>
     );
@@ -83,6 +84,7 @@ function CrmApp() {
   return (
     <ToastProvider>
       {overlay}
+      <OfflineNotice />
       {state.user.scope === 'agency' ? <AgencyApp user={state.user} context={state.context} /> : <LocationApp user={state.user} />}
     </ToastProvider>
   );

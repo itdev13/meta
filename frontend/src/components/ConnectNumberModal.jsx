@@ -244,7 +244,9 @@ export default function ConnectNumberModal({ locationId, locationName, relink, o
                       variant="ghost"
                       icon="copy"
                       onClick={() => {
-                        navigator.clipboard?.writeText(s.pairingCode.replace('-', '')).then(() => toast('Code copied'), () => {});
+                        const failed = () => toast('Couldn’t copy — type the code in by hand', 'err');
+                        if (!navigator.clipboard?.writeText) return failed();
+                        return navigator.clipboard.writeText(s.pairingCode.replace('-', '')).then(() => toast('Code copied'), failed);
                       }}
                     >
                       Copy code

@@ -131,7 +131,7 @@ export default function NumberSelectionPanel({ locationId, numbers = [] }) {
     };
   }, [locationId]);
 
-  const userName = useMemo(() => Object.fromEntries(users.map((u) => [u.id, u.name])), [users]);
+  const userName = useMemo(() => Object.fromEntries(users.map((u) => [u.id, u.name || u.email])), [users]);
 
   const live = useMemo(
     () =>
@@ -170,7 +170,7 @@ export default function NumberSelectionPanel({ locationId, numbers = [] }) {
         </span>
         {live.length > 0 && (
           <span className="rt-head-count">
-            {live.length} live {live.length === 1 ? 'number' : 'numbers'}
+            {live.length} connected {live.length === 1 ? 'number' : 'numbers'}
           </span>
         )}
         <span className="rt-chev">
@@ -207,7 +207,7 @@ export default function NumberSelectionPanel({ locationId, numbers = [] }) {
               </ol>
             )}
             <p className="rt-foot">
-              <Icon name="info" size={13} /> Only connected numbers are used. If a rule points at a number that is offline, the next rule decides. Group chats always reply from a number that is in the group.
+              <Icon name="info" size={13} /> Only connected numbers are used. If a rule points at a number that isn’t connected, the next rule decides. Group chats always reply from a number that is in the group.
             </p>
           </div>
 
@@ -260,7 +260,7 @@ export default function NumberSelectionPanel({ locationId, numbers = [] }) {
             )}
             {offlineCount > 0 && (
               <div className="rt-offline">
-                {offlineCount} offline {offlineCount === 1 ? 'number is' : 'numbers are'} skipped until reconnected.
+                {offlineCount} {offlineCount === 1 ? 'number isn’t connected and is' : 'numbers aren’t connected and are'} skipped until reconnected.
               </div>
             )}
           </aside>

@@ -2275,3 +2275,90 @@ button.nm-user:hover { background: var(--surface-2); }
 .af-compact .af-table th, .af-compact .af-table td { padding-left: 12px; padding-right: 12px; }
 .af-compact .af-status { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .af-compact .af-status .af-time { font-size: 11.5px; }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Interaction polish — shared primitives (ui.jsx): keyboard focus, dialogs,
+   menus, toasts, offline strip. Kept last so it wins over the base rules.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* Keyboard focus: a ring that stays visible on filled buttons too (they set their own box-shadow). */
+.btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible, .toggle:focus-visible, .segmented button:focus-visible,
+.lc-sync-btn:focus-visible, .toast-x:focus-visible, .add-tile:focus-visible, .choice:focus-visible, a:focus-visible {
+  outline: 2px solid var(--brand); outline-offset: 2px; box-shadow: none;
+}
+.btn-danger:focus-visible, .btn-danger-solid:focus-visible { outline-color: var(--err); }
+.menu button:focus-visible { outline: none; box-shadow: none; background: var(--sunken); color: var(--ink); }
+.menu button.danger:focus-visible { background: var(--err-bg); color: var(--err); }
+.modal:focus, .drawer:focus { outline: none; }
+
+/* Dialogs: the title and footer stay put, only the body scrolls. */
+.modal { display: flex; flex-direction: column; overflow: hidden; max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); }
+.modal-head { flex: none; padding-bottom: 2px; }
+.modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.modal-foot { flex: none; border-top: 1px solid var(--line-2); padding-top: 14px; flex-wrap: wrap; }
+.drawer-body { overscroll-behavior: contain; }
+
+/* Menus that open upwards when there is no room below. */
+.menu.up { top: auto; bottom: calc(100% + 6px); }
+.menu { max-height: min(70vh, 420px); overflow-y: auto; }
+
+/* Toasts: dismissible, readable, above the bulk bar. */
+.toast { align-items: flex-start; line-height: 1.4; }
+.toast > svg { flex: none; margin-top: 2px; }
+.toast-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-x {
+  flex: none; width: 22px; height: 22px; margin: -1px -4px 0 2px; padding: 0; border: 0; border-radius: 6px;
+  display: grid; place-items: center; background: transparent; color: rgba(255, 255, 255, 0.6); transition: background 0.12s, color 0.12s;
+}
+.toast-x:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.toast-x:focus-visible { outline-color: #fff; }
+
+/* Offline strip */
+.offline-note {
+  position: fixed; z-index: 95; left: 50%; top: 10px; transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 8px; max-width: calc(100vw - 24px); padding: 8px 14px; border-radius: 99px;
+  background: #7c4a03; color: #fff; font-size: 12.5px; font-weight: 600; box-shadow: var(--sh-3); animation: rise2 0.2s ease;
+}
+
+/* Inline error with retry inside a card (failed loads that used to look like "nothing here"). */
+.load-err { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 18px; background: var(--err-bg); color: var(--ink-2); font-size: 13px; border-bottom: 1px solid #f5d0d0; }
+.load-err > svg { color: var(--err); flex: none; }
+.load-err .grow { min-width: 160px; }
+.field .hint.err, .hint.err { color: var(--err); font-weight: 550; }
+
+/* Touch: bigger hit areas where a finger is the pointer. */
+@media (pointer: coarse) {
+  .icon-btn { width: 40px; height: 40px; }
+  .btn-sm { height: 36px; padding: 0 12px; }
+  .menu button { padding: 11px 12px; }
+  .toggle { width: 44px; height: 26px; }
+  .toggle::after { width: 20px; height: 20px; }
+  .toggle.on::after { transform: translateX(18px); }
+  .toast-x { width: 30px; height: 30px; }
+}
+
+/* Phones: dialogs become bottom sheets; toasts span the width. */
+@media (max-width: 560px) {
+  .modal, .modal.wide {
+    left: 0; right: 0; top: auto; bottom: 0; transform: none; width: 100%;
+    max-height: 92vh; max-height: 92dvh; border-radius: 20px 20px 0 0; animation: sheet 0.26s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+  .modal-head { padding: 18px 18px 2px; }
+  .modal-body { padding: 16px 18px; }
+  .modal-foot { padding: 12px 18px calc(14px + env(safe-area-inset-bottom)); }
+  .modal-foot .btn { flex: 1 1 auto; }
+  .toasts { left: 12px; right: 12px; bottom: 12px; }
+  .toast { min-width: 0; max-width: none; }
+}
+@keyframes sheet { from { transform: translateY(24px); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .modal, .drawer, .overlay, .toast, .menu, .offline-note, .bulkbar { animation: none !important; }
+  .btn, .toggle, .toggle::after { transition: none; }
+}
+
+/* Follow-ups for the screen fixes */
+.hint.err { font-size: 12px; }
+a.btn { text-decoration: none; }
+.an-attention button:disabled { cursor: default; opacity: 0.8; }
+.an-attention button:disabled:hover { border-color: var(--line-2); background: var(--surface-2); }

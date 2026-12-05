@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { loc } from '../../lib/api';
 import { useLiveStatus } from '../../lib/live';
+import { useStoredTab } from '../../lib/nav';
 import { plural } from '../../lib/format';
-import { Banner, Button, EmptyState, Field, KpiGrid, KpiSkeleton, KpiTile, PageHeader, Pill, SyncMeta, useAction } from '../../components/ui';
+import { Banner, Button, EmptyState, Field, KpiGrid, KpiSkeleton, KpiTile, PageHeader, Pill, SyncMeta, useAction, useDiscardGuard } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import NumbersPanel from '../../components/NumbersPanel';
 import NumberSelectionPanel from '../../components/NumberSelectionPanel';
@@ -16,11 +17,23 @@ import RulesPanel from './RulesPanel';
 import ConsentPanel from './ConsentPanel';
 import Topbar from '../../components/Topbar';
 
+const TABS = ['numbers', 'activity', 'analytics', 'rules', 'consent', 'automations', 'plan'];
+
 export default function LocationApp({ user }) {
   const api = loc(user.locationId);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('numbers');
+  const [tab, openTab] = useStoredTab(`wa.loc.tab.${user.locationId}`, TABS, 'numbers');
+  // Auto-replies and Consent report unsaved edits; leaving the tab asks before dropping them.
+  const [panelDirty, setPanelDirty] = useState(false);
+  const [requestLeave, discardDialog] = useDiscardGuard(panelDirty);
+  const setTab = (next) => {
+    if (next === tab) return;
+    requestLeave(() => {
+      setPanelDirty(false);
+      openTab(next);
+    });
+  };
   const [feedKey, setFeedKey] = useState(0);
   const [firstLink, setFirstLink] = useState(false);
   const [loadedAt, setLoadedAt] = useState(null);
@@ -102,6 +115,11 @@ export default function LocationApp({ user }) {
       />
       <main className="page lc-main">
         <SubscriptionBanner sub={sub} onPlans={() => setTab('plan')} />
+        {error && (
+          <Banner tone="err" icon="alert" title="Couldn’t refresh" action={<Button size="sm" icon="refresh" loading={reloading} onClick={reload}>Try again</Button>}>
+            Showing what was loaded earlier. {error}
+          </Banner>
+        )}
 
         <div className="lc-page" key={tab}>
           {tab === 'numbers' &&
@@ -205,13 +223,14 @@ export default function LocationApp({ user }) {
           )}
 
           {tab === 'analytics' && <AnalyticsPanel locationId={user.locationId} numbers={numbers} onGoNumbers={() => setTab('numbers')} />}
-          {tab === 'rules' && <RulesPanel locationId={user.locationId} numbers={numbers} />}
-          {tab === 'consent' && <ConsentPanel locationId={user.locationId} />}
+          {tab === 'rules' && <RulesPanel locationId={user.locationId} numbers={numbers} onDirtyChange={setPanelDirty} />}
+          {tab === 'consent' && <ConsentPanel locationId={user.locationId} onDirtyChange={setPanelDirty} />}
           {tab === 'automations' && <AutomationsPanel locationId={user.locationId} />}
           {tab === 'plan' && <PlansPanel sub={sub} plans={plans} access={access} />}
         </div>
       </main>
 
+      {discardDialog}
       {firstLink && (
         <ConnectNumberModal
           locationId={user.locationId}

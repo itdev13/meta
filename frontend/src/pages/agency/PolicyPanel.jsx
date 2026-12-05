@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { agency } from '../../lib/api';
 import { Banner, Button, Field, Toggle, useAction } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { EMAIL_RE, ListEditor } from '../../components/AlertsPanel';
 
-export default function PolicyPanel({ settings, isAdmin, counts, onSaved }) {
+export default function PolicyPanel({ settings, isAdmin, counts, onSaved, onDirtyChange }) {
   const act = useAction();
   const [s, setS] = useState({
     accessMode: settings.accessMode,
@@ -16,8 +16,17 @@ export default function PolicyPanel({ settings, isAdmin, counts, onSaved }) {
     alertEmails: settings.alertEmails || [],
   });
   const [saving, setSaving] = useState(false);
+  // The gap is stored and sent in milliseconds; people think in seconds, so that's what the field shows.
+  const [gapSec, setGapSec] = useState(settings.defaultMinDelayMs == null ? '' : String(settings.defaultMinDelayMs / 1000));
   const set = (k, v) => setS((x) => ({ ...x, [k]: v }));
   const num = (v) => (v === '' || v === null ? null : Number(v));
+  const whole = (v, min) => v === null || (Number.isInteger(v) && v >= min);
+  const errors = {
+    defaultNumberLimit: whole(num(s.defaultNumberLimit), 0) ? '' : 'Enter a whole number, 0 or more — or leave it blank.',
+    defaultMinDelayMs: whole(num(s.defaultMinDelayMs), 300) ? '' : 'Enter at least 0.3 seconds — or leave it blank.',
+    defaultDailyLimit: whole(num(s.defaultDailyLimit), 1) ? '' : 'Enter a whole number, 1 or more — or leave it blank.',
+  };
+  const invalid = Object.values(errors).some(Boolean);
   const dirty =
     s.accessMode !== settings.accessMode ||
     s.allowSelfConnect !== (settings.allowSelfConnect !== false) ||
@@ -27,7 +36,14 @@ export default function PolicyPanel({ settings, isAdmin, counts, onSaved }) {
     num(s.defaultDailyLimit) !== (settings.defaultDailyLimit ?? null) ||
     s.alertEmails.join('|') !== (settings.alertEmails || []).join('|');
 
+  // Lets the parent warn before a tab switch throws these edits away.
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty]);
+
   const save = async () => {
+    if (invalid) return;
     setSaving(true);
     const r = await act(
       () =>
@@ -57,10 +73,10 @@ export default function PolicyPanel({ settings, isAdmin, counts, onSaved }) {
       <div className="page-head">
         <div>
           <h1>Access & safety</h1>
-          <p>Agency-wide rules. Per-sub-account switches and caps on the Sub-accounts tab override these defaults.</p>
+          <p>Agency-wide rules. Per-sub-account switches and number limits on the Sub-accounts tab override these defaults.</p>
         </div>
         {isAdmin && (
-          <Button variant="primary" disabled={!dirty} loading={saving} onClick={save}>
+          <Button variant="primary" disabled={!dirty || invalid} loading={saving} onClick={save}>
             Save changes
           </Button>
         )}
@@ -74,7 +90,7 @@ export default function PolicyPanel({ settings, isAdmin, counts, onSaved }) {
       <div className="stack" style={{ gap: 16 }}>
         <section className="card card-pad">
           <div className="section-title">Who can use WhatsApp</div>
-          <div className="stack" style={{ gap: 10 }}>
+          <div className="stack" style={{ gap: 10 }} role="radiogroup" aria-label="Who can use WhatsApp">
             <Choice
               active={s.accessMode === 'all'}
               disabled={!isAdmin}
@@ -119,8 +135,8 @@ export default function PolicyPanel({ settings, isAdmin, counts, onSaved }) {
         <section className="card card-pad">
           <div className="section-title">Limits</div>
           <div className="row" style={{ alignItems: 'flex-start', gap: 14 }}>
-            <Field label="Default number cap per sub-account" hint="Blank = whatever their plan includes.">
-              <input className="input tnum" type="number" min={0} style={{ width: 200 }} value={s.defaultNumberLimit} disabled={!isAdmin} onChange={(e) => set('defaultNumberLimit', e.target.value)} placeholder="Plan limit" />
+            <Field label="Default number limit per sub-account" hint="Blank = whatever their plan includes." error={errors.defaultNumberLimit}>
+              <input className="input tnum" type="number" min={0} step={1} style={{ width: 200 }} value={s.defaultNumberLimit} disabled={!isAdmin} onChange={(e) => set('defaultNumberLimit', e.target.value)} placeholder="Plan limit" />
             </Field>
           </div>
         </section>
@@ -132,11 +148,25 @@ export default function PolicyPanel({ settings, isAdmin, counts, onSaved }) {
             daily cap. Tighter is safer.
           </p>
           <div className="row" style={{ alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
-            <Field label="Minimum gap between messages (ms)" hint="Recommended 1500–3000. Blank = 1500.">
-              <input className="input tnum" type="number" min={300} style={{ width: 220 }} value={s.defaultMinDelayMs} disabled={!isAdmin} onChange={(e) => set('defaultMinDelayMs', e.target.value)} placeholder="1500" />
+            <Field label="Minimum wait between messages (seconds)" hint="Recommended 1.5–3 seconds. Blank = 1.5 seconds." error={errors.defaultMinDelayMs}>
+              <input
+                className="input tnum"
+                type="number"
+                min={0.3}
+                step={0.1}
+                style={{ width: 220 }}
+                value={gapSec}
+                disabled={!isAdmin}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setGapSec(v);
+                  set('defaultMinDelayMs', v === '' ? '' : Math.round(Number(v) * 1000));
+                }}
+                placeholder="1.5"
+              />
             </Field>
-            <Field label="Daily messages per number" hint="Resets at 00:00 UTC. Blank = 1000.">
-              <input className="input tnum" type="number" min={1} style={{ width: 220 }} value={s.defaultDailyLimit} disabled={!isAdmin} onChange={(e) => set('defaultDailyLimit', e.target.value)} placeholder="1000" />
+            <Field label="Daily messages per number" hint="Resets daily at midnight UTC. Blank = 1000." error={errors.defaultDailyLimit}>
+              <input className="input tnum" type="number" min={1} step={1} style={{ width: 220 }} value={s.defaultDailyLimit} disabled={!isAdmin} onChange={(e) => set('defaultDailyLimit', e.target.value)} placeholder="1000" />
             </Field>
           </div>
         </section>
@@ -168,7 +198,7 @@ export default function PolicyPanel({ settings, isAdmin, counts, onSaved }) {
 
 function Choice({ active, onClick, title, desc, disabled }) {
   return (
-    <button type="button" className={`choice ${active ? 'active' : ''}`} onClick={onClick} disabled={disabled}>
+    <button type="button" role="radio" aria-checked={active} className={`choice ${active ? 'active' : ''}`} onClick={onClick} disabled={disabled}>
       <span className="radio" />
       <span>
         <strong>{title}</strong>

@@ -14,7 +14,7 @@ import {
   variablesIn,
 } from '../../lib/api-rules';
 import { formatPhone, plural, timeAgo } from '../../lib/format';
-import { Banner, Button, Confirm, Empty, EmptyState, Field, IconButton, KpiGrid, KpiSkeleton, KpiTile, Menu, Modal, PageHeader, Pill, Segmented, Skeleton, Toggle, useAction, useToast } from '../../components/ui';
+import { Banner, Button, Confirm, Empty, EmptyState, Field, IconButton, KpiGrid, KpiSkeleton, KpiTile, LoadError, Menu, Modal, PageHeader, Pill, Segmented, Skeleton, Toggle, useAction, useDiscardGuard, useToast } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import TimezonePicker from '../../components/TimezonePicker';
 
@@ -90,7 +90,7 @@ const cap = (s) => String(s || '').replace(/(^|[-_\s])(\w)/g, (_, p, c) => `${p 
 
 function cooldownLabel(min) {
   const m = Number(min) || 0;
-  if (!m) return 'No cooldown';
+  if (!m) return 'Replies every time';
   if (m < 60) return `${m} min`;
   if (m % 1440 === 0) return plural(m / 1440, 'day');
   if (m % 60 === 0) return plural(m / 60, 'hour');
@@ -145,12 +145,26 @@ const nowTime = () => new Date().toLocaleTimeString(undefined, { hour: '2-digit'
 
 // ── Panel ─────────────────────────────────────────────────────────
 
-export default function RulesPanel({ locationId, numbers = [] }) {
+export default function RulesPanel({ locationId, numbers = [], onDirtyChange }) {
   const rapi = useMemo(() => rulesApi(locationId), [locationId]);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [view, setView] = useState('rules');
   const [refreshing, setRefreshing] = useState(false);
+  const [awayDirty, setAwayDirty] = useState(false);
+  // Leaving the Away & welcome view with unsaved edits asks first.
+  const [requestLeave, discardDialog] = useDiscardGuard(view === 'away' && awayDirty);
+  // Tell the page too, so leaving for another top-level tab asks first.
+  useEffect(() => {
+    onDirtyChange?.(view === 'away' && awayDirty);
+  }, [view, awayDirty, onDirtyChange]);
+  const changeView = (next) => {
+    if (next === view) return;
+    requestLeave(() => {
+      setAwayDirty(false);
+      setView(next);
+    });
+  };
 
   const load = useCallback(async () => {
     try {
@@ -206,12 +220,27 @@ export default function RulesPanel({ locationId, numbers = [] }) {
         }
       />
 
+      {error && data && (
+        <Banner
+          tone="err"
+          icon="alert"
+          title="Couldn’t refresh — showing the last loaded data"
+          action={
+            <Button size="sm" icon="refresh" loading={refreshing} onClick={refresh}>
+              Try again
+            </Button>
+          }
+        >
+          {error}
+        </Banner>
+      )}
+
       {data ? <RuleStats data={data} /> : <StatsSkeleton />}
 
       <div className="ar-switch">
         <Segmented
           value={view}
-          onChange={setView}
+          onChange={changeView}
           options={[
             { value: 'rules', label: 'Keyword rules', icon: 'zap', count: data ? rules.length : null },
             { value: 'templates', label: 'Templates', icon: 'copy', count: data ? templates.length : null },
@@ -232,7 +261,7 @@ export default function RulesPanel({ locationId, numbers = [] }) {
           businessName={businessName}
           onRules={(v) => patch('rules', v)}
           onStats={() => rapi.stats().then((s) => patch('stats', s)).catch(() => {})}
-          onGoTemplates={() => setView('templates')}
+          onGoTemplates={() => changeView('templates')}
         />
       )}
 
@@ -248,13 +277,24 @@ export default function RulesPanel({ locationId, numbers = [] }) {
           templates={templates}
           numbers={numbers}
           businessName={businessName}
-          onGoTemplates={() => setView('templates')}
+          onGoTemplates={() => changeView('templates')}
+          onDirtyChange={setAwayDirty}
           onSaved={(next) => {
             patch('settings', (s) => ({ ...s, ...next }));
             refreshHours();
           }}
         />
       )}
+
+      {data && view === 'away' && !data.settings && (
+        <div className="card">
+          <LoadError onRetry={refresh} retrying={refreshing}>
+            Couldn’t load your away and welcome settings.
+          </LoadError>
+        </div>
+      )}
+
+      {discardDialog}
     </>
   );
 }
@@ -269,7 +309,7 @@ function RuleStats({ data }) {
   return (
     <KpiGrid cols={4}>
       <KpiTile
-        label="Active rules"
+        label="Rules on"
         icon="zap"
         tone="brand"
         value={active}
@@ -278,7 +318,7 @@ function RuleStats({ data }) {
         hint={rules.length ? 'Checked top to bottom' : 'No rules yet'}
       />
       <KpiTile
-        label="Rules fired · 30d"
+        label="Rules triggered · 30d"
         icon="bolt"
         tone="violet"
         value={totals.rules.toLocaleString()}
@@ -384,7 +424,7 @@ function VarNote() {
   );
 }
 
-function MessageEditor({ value, onChange, placeholder, rows = 5 }) {
+function MessageEditor({ value, onChange, placeholder, rows = 5, id, label }) {
   const ref = useRef(null);
   const sel = useRef(null);
   const remember = () => {
@@ -409,6 +449,8 @@ function MessageEditor({ value, onChange, placeholder, rows = 5 }) {
     <div className="ar-msgbox">
       <textarea
         ref={ref}
+        id={id}
+        aria-label={label}
         className="textarea ar-textarea"
         rows={rows}
         value={value}
@@ -432,7 +474,7 @@ function MessageEditor({ value, onChange, placeholder, rows = 5 }) {
   );
 }
 
-function ChipInput({ value, onChange, placeholder, transform = (s) => s, mono, tone = '', max = 30 }) {
+function ChipInput({ value, onChange, placeholder, transform = (s) => s, mono, tone = '', max = 30, id, label }) {
   const [draft, setDraft] = useState('');
   const ref = useRef(null);
   const add = (raw) => {
@@ -458,6 +500,8 @@ function ChipInput({ value, onChange, placeholder, transform = (s) => s, mono, t
       ))}
       <input
         ref={ref}
+        id={id}
+        aria-label={label}
         value={draft}
         placeholder={value.length ? '' : placeholder}
         onChange={(e) => {
@@ -533,13 +577,13 @@ function ReplySource({ mode, onMode, text, onText, templateId, onTemplate, templ
       </div>
       {mode === 'text' && (
         <>
-          <MessageEditor value={text} onChange={onText} placeholder={placeholder} />
+          <MessageEditor value={text} onChange={onText} placeholder={placeholder} label="Reply message" />
           <VarNote />
         </>
       )}
       {mode === 'template' &&
         (templates.length ? (
-          <select className="select" value={templateId} onChange={(e) => onTemplate(e.target.value)}>
+          <select className="select" aria-label="Reply template" value={templateId} onChange={(e) => onTemplate(e.target.value)}>
             <option value="">Choose a template…</option>
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
@@ -558,7 +602,7 @@ function ReplySource({ mode, onMode, text, onText, templateId, onTemplate, templ
             )}
           </div>
         ))}
-      {mode === 'none' && <div className="ar-hint">The rule still tags the contact and fires the workflow trigger — it just doesn’t send anything back.</div>}
+      {mode === 'none' && <div className="ar-hint">The rule still tags the contact and starts your workflows — it just doesn’t send anything back.</div>}
       {mode !== 'none' && (previewText.trim() || previewMedia) && (
         <div className="ar-chat compact">
           <div className="ar-chat-label">Preview · sample contact</div>
@@ -580,6 +624,7 @@ function RulesView({ rapi, rules, templates, stats, numbers, businessName, onRul
   const [deleting, setDeleting] = useState(null);
   const [moving, setMoving] = useState(null);
   const [installing, setInstalling] = useState(null);
+  const [busyId, setBusyId] = useState(null); // rule being switched on/off or duplicated
   const hits30 = useMemo(() => Object.fromEntries((stats?.rules || []).map((r) => [r.ruleId, r])), [stats]);
 
   const move = async (idx, dir) => {
@@ -601,15 +646,24 @@ function RulesView({ rapi, rules, templates, stats, numbers, businessName, onRul
   };
 
   const setEnabled = async (rule, enabled) => {
+    setBusyId(rule.id);
     onRules((rs) => rs.map((r) => (r.id === rule.id ? { ...r, enabled } : r)));
     const r = await act(() => rapi.updateRule(rule.id, { enabled }), enabled ? `“${rule.name}” is on` : `“${rule.name}” is paused`);
     onRules((rs) => rs.map((x) => (x.id === rule.id ? r || { ...x, enabled: !enabled } : x)));
+    setBusyId(null);
   };
 
   const install = async (key, list) => {
+    // Skip starters that are already in the list — a second copy could never be triggered.
+    const have = new Set(rules.map((r) => String(r.name || '').trim().toLowerCase()));
+    const todo = list.filter((b) => !have.has(b.name.toLowerCase()));
+    if (!todo.length) {
+      toast('Those starter rules are already in your list');
+      return;
+    }
     setInstalling(key);
     const created = [];
-    for (const body of list) {
+    for (const body of todo) {
       const r = await act(() => rapi.createRule(body));
       if (!r) break;
       created.push(r);
@@ -667,7 +721,7 @@ function RulesView({ rapi, rules, templates, stats, numbers, businessName, onRul
               <div className="grow">
                 <strong>Appointment confirm</strong>
                 <span>
-                  <span className="kbd">C</span> → confirm, <span className="kbd">R</span> → reschedule. Tags the contact and fires your workflow trigger.
+                  <span className="kbd">C</span> → confirm, <span className="kbd">R</span> → reschedule. Tags the contact and starts your workflow.
                 </span>
               </div>
               {installing === 'confirm' ? <span className="spinner" style={{ width: 16, height: 16 }} /> : <span className="ar-starter-cta">Add</span>}
@@ -698,7 +752,17 @@ function RulesView({ rapi, rules, templates, stats, numbers, businessName, onRul
                     </button>
                   </div>
 
-                  <div className="ar-rule-main" onClick={() => setEditing(r)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setEditing(r)}>
+                  <div
+                    className="ar-rule-main"
+                    onClick={() => setEditing(r)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter' && e.key !== ' ') return;
+                      e.preventDefault();
+                      setEditing(r);
+                    }}
+                  >
                     <div className="ar-rule-title">
                       <strong className="ar-ellipsis">{r.name}</strong>
                       <span className="ar-match">{MATCH[r.matchType]?.label || r.matchType}</span>
@@ -759,14 +823,14 @@ function RulesView({ rapi, rules, templates, stats, numbers, businessName, onRul
 
                   <div className="ar-rule-hits">
                     <div className="n tnum">{r.hitCount.toLocaleString()}</div>
-                    <div className="l">{s?.hits30d ? `${s.hits30d.toLocaleString()} in 30d` : r.hitCount === 1 ? 'hit' : 'hits'}</div>
+                    <div className="l">{s?.hits30d ? `${s.hits30d.toLocaleString()} in 30d` : r.hitCount === 1 ? 'time triggered' : 'times triggered'}</div>
                     <div className="l" title={r.lastTriggeredAt ? new Date(r.lastTriggeredAt).toLocaleString() : ''}>
-                      {r.lastTriggeredAt ? `Last ${timeAgo(r.lastTriggeredAt)}` : 'Never fired'}
+                      {r.lastTriggeredAt ? `Last ${timeAgo(r.lastTriggeredAt)}` : 'Never triggered'}
                     </div>
                   </div>
 
                   <div className="ar-rule-ctl">
-                    <Toggle on={r.enabled} onChange={(v) => setEnabled(r, v)} label={`Enable ${r.name}`} />
+                    <Toggle on={r.enabled} disabled={busyId === r.id} onChange={(v) => setEnabled(r, v)} label={`${r.name} on`} />
                     <Menu
                       items={[
                         { label: 'Edit rule', icon: 'settings', onClick: () => setEditing(r) },
@@ -774,9 +838,12 @@ function RulesView({ rapi, rules, templates, stats, numbers, businessName, onRul
                           label: 'Duplicate',
                           icon: 'copy',
                           onClick: async () => {
+                            if (busyId) return;
+                            setBusyId(r.id);
                             const { id, hitCount, lastTriggeredAt, priority, createdAt, updatedAt, ...rest } = r;
                             const c = await act(() => rapi.createRule({ ...rest, name: `${r.name} (copy)`.slice(0, 80), enabled: false }), 'Duplicated — it starts paused');
                             if (c) onRules((rs) => [...rs, c]);
+                            setBusyId(null);
                           },
                         },
                         '-',
@@ -819,11 +886,11 @@ function RulesView({ rapi, rules, templates, stats, numbers, businessName, onRul
           danger
           onClose={() => setDeleting(null)}
           onConfirm={async () => {
-            const r = await act(() => rapi.deleteRule(deleting.id), 'Rule deleted');
-            if (r) {
-              onRules((rs) => rs.filter((x) => x.id !== deleting.id));
-              onStats();
-            }
+            // A failure throws → the dialog stays open and shows the reason.
+            await rapi.deleteRule(deleting.id);
+            toast('Rule deleted');
+            onRules((rs) => rs.filter((x) => x.id !== deleting.id));
+            onStats();
           }}
         >
           Customers texting {deleting.keywords.slice(0, 3).map((k) => `“${k}”`).join(', ')}
@@ -841,7 +908,18 @@ function TestBox({ rapi, rules, numbers, businessName }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const seq = useRef(0);
-  const q = useDebounced(text, 450);
+  const [q, setQ] = useState('');
+  const [nonce, setNonce] = useState(0);
+
+  // Typing is debounced; Enter / Test and clearing the box apply straight away (see `flush`).
+  useEffect(() => {
+    const t = setTimeout(() => setQ(text), 450);
+    return () => clearTimeout(t);
+  }, [text]);
+  const flush = () => {
+    setQ(text);
+    setNonce((n) => n + 1);
+  };
 
   const run = useCallback(
     async (msg) => {
@@ -878,7 +956,7 @@ function TestBox({ rapi, rules, numbers, businessName }) {
 
   useEffect(() => {
     run(q);
-  }, [q, run, rules]);
+  }, [q, run, rules, nonce]);
 
   const samples = useMemo(() => {
     const out = [];
@@ -896,7 +974,7 @@ function TestBox({ rapi, rules, numbers, businessName }) {
       <div className="card-head">
         <div>
           <h3>Test a message</h3>
-          <div className="ar-sub">See which rule would fire — nothing is sent.</div>
+          <div className="ar-sub">See which rule would be triggered — nothing is sent.</div>
         </div>
         {busy && <span className="spinner" style={{ width: 16, height: 16 }} />}
       </div>
@@ -906,15 +984,28 @@ function TestBox({ rapi, rules, numbers, businessName }) {
             className="input"
             value={text}
             placeholder="Type what a customer might send…"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && run(text)}
+            aria-label="Test message"
+            onChange={(e) => {
+              const v = e.target.value;
+              setText(v);
+              if (!v.trim()) setQ(v);
+            }}
+            onKeyDown={(e) => e.key === 'Enter' && flush()}
           />
-          <Button variant="dark" icon="send" onClick={() => run(text)} disabled={!text.trim()}>
+          <Button variant="dark" icon="send" onClick={flush} disabled={!text.trim()}>
             Test
           </Button>
         </div>
         {numbers.length > 1 && (
-          <select className="select" value={sessionId} onChange={(e) => setSessionId(e.target.value)}>
+          <select
+            className="select"
+            aria-label="Number the test message is sent to"
+            value={sessionId}
+            onChange={(e) => {
+              setSessionId(e.target.value);
+              setResult(null);
+            }}
+          >
             <option value="">Sent to any number</option>
             {numbers.map((n) => (
               <option key={n.id} value={n.id}>
@@ -927,7 +1018,15 @@ function TestBox({ rapi, rules, numbers, businessName }) {
           <div className="row wrap" style={{ gap: 6 }}>
             <span className="ar-hint">Try:</span>
             {samples.map((s) => (
-              <button key={s} type="button" className="ar-kw btn-like" onClick={() => setText(s)}>
+              <button
+                key={s}
+                type="button"
+                className="ar-kw btn-like"
+                onClick={() => {
+                  setText(s);
+                  setQ(s);
+                }}
+              >
                 {s}
               </button>
             ))}
@@ -947,7 +1046,7 @@ function TestBox({ rapi, rules, numbers, businessName }) {
               <Bubble dir="in">
                 <div className="ar-msg-text">{result.text}</div>
               </Bubble>
-              {matched && result.reply && (
+              {matched && result.reply && (result.reply.text || result.reply.mediaUrl) && (
                 <Bubble dir="out" media={result.reply.mediaUrl}>
                   <div className="ar-msg-text">{waFormat(result.reply.text)}</div>
                 </Bubble>
@@ -963,21 +1062,22 @@ function TestBox({ rapi, rules, numbers, businessName }) {
                 <div className="ar-verdict-t">
                   <Icon name="check" size={15} />
                   <span>
-                    <b>{matched.name}</b> fires on <span className="ar-kw">{result.keyword}</span>
+                    <b>{matched.name}</b> is triggered by <span className="ar-kw">{result.keyword}</span>
                   </span>
                 </div>
                 <ul className="ar-verdict-list">
-                  <li>{matched.reply.mode === 'none' ? 'No reply is sent' : result.reply?.usingSample !== false ? 'Reply shown with a sample contact (Alex Morgan)' : 'Reply sent'}</li>
+                  <li>{matched.reply.mode === 'none' ? 'No reply is sent' : result.reply?.usingSample !== false ? 'Reply shown with a sample contact (Alex Morgan)' : 'This is the reply that would be sent'}</li>
+                  {result.reply?.error && <li className="warn">Couldn’t load the exact reply preview: {result.reply.error}</li>}
                   {matched.tags.length > 0 && <li>Adds tag{matched.tags.length > 1 ? 's' : ''}: {matched.tags.join(', ')}</li>}
-                  {matched.fireTrigger && <li>Fires the “Keyword received” workflow trigger</li>}
-                  <li>{matched.cooldownMinutes ? `Then waits ${cooldownLabel(matched.cooldownMinutes)} before replying to the same contact again` : 'Replies every time (no cooldown)'}</li>
+                  {matched.fireTrigger && <li>Starts workflows that use the “Keyword received” trigger</li>}
+                  <li>{matched.cooldownMinutes ? `Then waits ${cooldownLabel(matched.cooldownMinutes)} before replying to the same contact again` : 'Replies every time'}</li>
                   {result.reply?.missing?.length > 0 && <li className="warn">Empty without a fallback: {result.reply.missing.map((m) => `{{${m}}}`).join(', ')}</li>}
                 </ul>
               </>
             ) : (
               <div className="ar-verdict-t">
                 <Icon name="info" size={15} />
-                <span>No enabled rule matches. The message lands in Conversations as usual{' '}— outside business hours the away message may reply.</span>
+                <span>No rule that’s switched on matches. The message lands in Conversations as usual{' '}— outside business hours the away message may reply.</span>
               </div>
             )}
           </div>
@@ -1015,19 +1115,29 @@ function RuleModal({ rapi, rule, templates, numbers, businessName, onClose, onSa
         },
   );
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(null); // { field, msg }
+  const errRef = useRef(null);
   const [tryText, setTryText] = useState('');
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const setReply = (k, v) => setF((x) => ({ ...x, reply: { ...x.reply, [k]: v } }));
 
+  const [initialF] = useState(f);
+  const [requestClose, discardDialog] = useDiscardGuard(!same(f, initialF), onClose);
+
+  // The form scrolls: bring the message into view on Save, and drop it once the user edits.
+  useEffect(() => {
+    if (err) errRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [err]);
+  useEffect(() => setErr(null), [f]);
+
   const tryHit = tryText.trim() ? f.keywords.find((k) => keywordMatches(f.matchType, tryText, k)) : null;
 
   const validate = () => {
-    if (!f.name.trim()) return 'Give the rule a name.';
-    if (!f.keywords.length) return 'Add at least one keyword.';
-    if (f.reply.mode === 'text' && !f.reply.text.trim()) return 'Write the reply text, or choose “No reply”.';
-    if (f.reply.mode === 'template' && !f.reply.templateId) return 'Choose a template for the reply.';
-    return '';
+    if (!f.name.trim()) return { field: 'name', msg: 'Give the rule a name.' };
+    if (!f.keywords.length) return { field: 'keywords', msg: 'Add at least one keyword.' };
+    if (f.reply.mode === 'text' && !f.reply.text.trim()) return { field: 'reply', msg: 'Write the reply text, or choose “No reply”.' };
+    if (f.reply.mode === 'template' && !f.reply.templateId) return { field: 'reply', msg: 'Choose a template for the reply.' };
+    return null;
   };
 
   const save = async () => {
@@ -1047,19 +1157,20 @@ function RuleModal({ rapi, rule, templates, numbers, businessName, onClose, onSa
   };
 
   return (
+    <>
     <Modal
       wide
       title={rule ? 'Edit keyword rule' : 'New keyword rule'}
       subtitle="When a customer sends a matching message, reply and update the CRM automatically."
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
           <label className="ar-foot-toggle">
-            <Toggle on={f.enabled} onChange={(v) => set('enabled', v)} label="Rule enabled" />
-            {f.enabled ? 'Enabled' : 'Paused'}
+            <Toggle on={f.enabled} onChange={(v) => set('enabled', v)} label="Rule on" />
+            {f.enabled ? 'On' : 'Paused'}
           </label>
           <span className="grow" />
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={() => requestClose()}>
             Cancel
           </Button>
           <Button variant="primary" loading={busy} onClick={save}>
@@ -1070,9 +1181,11 @@ function RuleModal({ rapi, rule, templates, numbers, businessName, onClose, onSa
     >
       <div className="stack" style={{ gap: 22 }}>
         {err && (
-          <Banner tone="err" icon="alert">
-            {err}
-          </Banner>
+          <div ref={errRef} role="alert">
+            <Banner tone="err" icon="alert">
+              {err.msg}
+            </Banner>
+          </div>
         )}
 
         <section className="ar-sec">
@@ -1080,10 +1193,10 @@ function RuleModal({ rapi, rule, templates, numbers, businessName, onClose, onSa
             <span className="ar-step">1</span>When a customer sends…
           </div>
           <div className="stack" style={{ gap: 14 }}>
-            <Field label="Rule name">
+            <Field label="Rule name" error={err?.field === 'name' ? err.msg : undefined}>
               <input className="input" value={f.name} maxLength={80} placeholder="e.g. Confirm appointment" onChange={(e) => set('name', e.target.value)} autoFocus={!rule} />
             </Field>
-            <Field label="Keywords" hint="Press Enter or comma to add. Not case-sensitive.">
+            <Field label="Keywords" hint="Press Enter or comma to add. Not case-sensitive." error={err?.field === 'keywords' ? err.msg : undefined}>
               <ChipInput value={f.keywords} onChange={(v) => set('keywords', v)} placeholder="c, confirm, yes" transform={(s) => s.toLowerCase().replace(/\s+/g, ' ').slice(0, 100)} mono />
             </Field>
             <Field label="Match type" hint={MATCH[f.matchType].hint}>
@@ -1097,7 +1210,7 @@ function RuleModal({ rapi, rule, templates, numbers, businessName, onClose, onSa
             </Field>
             {f.keywords.length > 0 && (
               <div className="ar-try">
-                <input className="input" value={tryText} placeholder="Try a message against these keywords…" onChange={(e) => setTryText(e.target.value)} />
+                <input className="input" value={tryText} placeholder="Try a message against these keywords…" aria-label="Try a message against these keywords" onChange={(e) => setTryText(e.target.value)} />
                 {tryText.trim() && (
                   <span className={`ar-try-res ${tryHit ? 'ok' : ''}`}>
                     <Icon name={tryHit ? 'check' : 'x'} size={13} />
@@ -1127,8 +1240,13 @@ function RuleModal({ rapi, rule, templates, numbers, businessName, onClose, onSa
             allowNone
             businessName={businessName}
             placeholder="Thanks {{first_name|there}}, you’re confirmed ✅"
-            onGoTemplates={onGoTemplates}
+            onGoTemplates={() => requestClose(onGoTemplates)}
           />
+          {err?.field === 'reply' && (
+            <div className="hint err" role="alert" style={{ marginTop: 8, fontSize: 12 }}>
+              {err.msg}
+            </div>
+          )}
         </section>
 
         <section className="ar-sec">
@@ -1141,12 +1259,12 @@ function RuleModal({ rapi, rule, templates, numbers, businessName, onClose, onSa
             </Field>
             <div className="ar-setting">
               <div className="grow">
-                <div className="t">Fire the “Keyword received” workflow trigger</div>
+                <div className="t">Start workflows that use the “Keyword received” trigger</div>
                 <div className="d">Lets a CRM workflow react to this rule — update an appointment, notify the team, start a sequence.</div>
               </div>
-              <Toggle on={f.fireTrigger} onChange={(v) => set('fireTrigger', v)} label="Fire workflow trigger" />
+              <Toggle on={f.fireTrigger} onChange={(v) => set('fireTrigger', v)} label="Start workflows that use the Keyword received trigger" />
             </div>
-            <Field label="Cooldown per contact" hint={f.cooldownMinutes ? `A contact gets this auto-reply at most once every ${cooldownLabel(f.cooldownMinutes)}.` : 'Replies every time the keyword arrives.'}>
+            <Field label="Don’t repeat for (minutes)" hint={f.cooldownMinutes ? `A contact gets this auto-reply at most once every ${cooldownLabel(f.cooldownMinutes)}.` : 'Replies every time the keyword arrives.'}>
               <div className="row wrap" style={{ gap: 8 }}>
                 <div className="ar-suffix">
                   <input
@@ -1154,6 +1272,7 @@ function RuleModal({ rapi, rule, templates, numbers, businessName, onClose, onSa
                     type="number"
                     min={0}
                     max={43200}
+                    aria-label="Don’t repeat for, in minutes"
                     value={f.cooldownMinutes}
                     onChange={(e) => set('cooldownMinutes', e.target.value === '' ? '' : Math.max(0, Math.min(43200, Number(e.target.value))))}
                   />
@@ -1170,6 +1289,8 @@ function RuleModal({ rapi, rule, templates, numbers, businessName, onClose, onSa
         </section>
       </div>
     </Modal>
+    {discardDialog}
+    </>
   );
 }
 
@@ -1320,24 +1441,36 @@ function TemplatesView({ rapi, templates, rules, settings, onTemplates }) {
         />
       )}
 
-      {deleting && (
+      {deleting && usedBy(deleting.id).length > 0 && (
+        <Modal
+          title={`“${deleting.name}” can’t be deleted yet`}
+          onClose={() => setDeleting(null)}
+          footer={
+            <Button variant="primary" onClick={() => setDeleting(null)}>
+              OK
+            </Button>
+          }
+        >
+          <Banner tone="warn" icon="alert" title="This template is in use">
+            It’s used by {usedBy(deleting.id).join(', ')}. Switch those to another message first, then delete it.
+          </Banner>
+        </Modal>
+      )}
+
+      {deleting && usedBy(deleting.id).length === 0 && (
         <Confirm
           title={`Delete “${deleting.name}”?`}
           confirmLabel="Delete template"
           danger
           onClose={() => setDeleting(null)}
           onConfirm={async () => {
-            const r = await act(() => rapi.deleteTemplate(deleting.id), 'Template deleted');
-            if (r) onTemplates((ts) => ts.filter((x) => x.id !== deleting.id));
+            // A failure throws → the dialog stays open and shows the reason.
+            await rapi.deleteTemplate(deleting.id);
+            toast('Template deleted');
+            onTemplates((ts) => ts.filter((x) => x.id !== deleting.id));
           }}
         >
-          {usedBy(deleting.id).length ? (
-            <Banner tone="warn" icon="alert" title="This template is in use">
-              It’s used by {usedBy(deleting.id).join(', ')}. Switch those to another message first, or the delete will be refused.
-            </Banner>
-          ) : (
-            'Workflows that send this template by name will fail until you create a replacement. This can’t be undone.'
-          )}
+          Workflows that send this template by name will fail until you create a replacement. This can’t be undone.
         </Confirm>
       )}
     </>
@@ -1353,10 +1486,19 @@ function TemplateModal({ rapi, template, categories, onClose, onSaved }) {
     mediaUrl: template?.mediaUrl || '',
   }));
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(null); // { field, msg }
+  const errRef = useRef(null);
   const [preview, setPreview] = useState(null);
   const [previewing, setPreviewing] = useState(false);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+
+  const [initialF] = useState(f);
+  const [requestClose, discardDialog] = useDiscardGuard(!same(f, initialF), onClose);
+
+  useEffect(() => {
+    if (err) errRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [err]);
+  useEffect(() => setErr(null), [f]);
 
   const dBody = useDebounced(f.body, 450);
   const dMedia = useDebounced(f.mediaUrl, 450);
@@ -1381,10 +1523,10 @@ function TemplateModal({ rapi, template, categories, onClose, onSaved }) {
   const stale = dBody !== f.body || dMedia !== f.mediaUrl;
 
   const save = async () => {
-    let v = '';
-    if (!f.name.trim()) v = 'Give the template a name.';
-    else if (!f.body.trim() && !f.mediaUrl.trim()) v = 'A template needs a message or a media URL.';
-    else if (mediaBad) v = 'Media URL must start with http:// or https://';
+    let v = null;
+    if (!f.name.trim()) v = { field: 'name', msg: 'Give the template a name.' };
+    else if (!f.body.trim() && !f.mediaUrl.trim()) v = { field: 'body', msg: 'A template needs a message or a media URL.' };
+    else if (mediaBad) v = { field: 'media', msg: 'Media URL must start with http:// or https://' };
     setErr(v);
     if (v) return;
     setBusy(true);
@@ -1395,14 +1537,15 @@ function TemplateModal({ rapi, template, categories, onClose, onSaved }) {
   };
 
   return (
+    <>
     <Modal
       wide
       title={template ? 'Edit template' : 'New template'}
       subtitle="Variables are filled in with each contact’s details when the message is sent."
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={() => requestClose()}>
             Cancel
           </Button>
           <Button variant="primary" loading={busy} onClick={save}>
@@ -1412,16 +1555,16 @@ function TemplateModal({ rapi, template, categories, onClose, onSaved }) {
       }
     >
       {err && (
-        <div style={{ marginBottom: 14 }}>
+        <div ref={errRef} role="alert" style={{ marginBottom: 14 }}>
           <Banner tone="err" icon="alert">
-            {err}
+            {err.msg}
           </Banner>
         </div>
       )}
       <div className="ar-editor">
         <div className="stack" style={{ gap: 14 }}>
           <div className="ar-two">
-            <Field label="Name">
+            <Field label="Name" error={err?.field === 'name' ? err.msg : undefined}>
               <input className="input" value={f.name} maxLength={80} placeholder="Appointment reminder" onChange={(e) => set('name', e.target.value)} autoFocus={!template} />
             </Field>
             <Field label="Category">
@@ -1434,11 +1577,11 @@ function TemplateModal({ rapi, template, categories, onClose, onSaved }) {
               </select>
             </Field>
           </div>
-          <Field label="Message">
+          <Field label="Message" error={err?.field === 'body' ? err.msg : undefined}>
             <MessageEditor value={f.body} onChange={(v) => set('body', v)} rows={8} placeholder={'Hi {{first_name|there}}, this is a reminder…\n\nUse *bold*, _italic_ and ~strike~ like in WhatsApp.'} />
           </Field>
           <VarNote />
-          <Field label="Media URL (optional)" hint={mediaBad ? 'Must start with http:// or https://' : 'Public link to an image, PDF or video — sent with the message.'}>
+          <Field label="Media URL (optional)" hint="Public link to an image, PDF or video — sent with the message." error={mediaBad ? 'Must start with http:// or https://' : undefined}>
             <input className="input" value={f.mediaUrl} placeholder="https://…/menu.pdf" onChange={(e) => set('mediaUrl', e.target.value)} />
           </Field>
         </div>
@@ -1480,6 +1623,8 @@ function TemplateModal({ rapi, template, categories, onClose, onSaved }) {
         </div>
       </div>
     </Modal>
+    {discardDialog}
+    </>
   );
 }
 
@@ -1519,8 +1664,8 @@ function clockIn(tz) {
   }
 }
 
-function AwayView({ rapi, settings, hours, templates, numbers, businessName, onSaved, onGoTemplates }) {
-  const act = useAction();
+function AwayView({ rapi, settings, hours, templates, numbers, businessName, onSaved, onGoTemplates, onDirtyChange }) {
+  const toast = useToast();
   const [initial, setInitial] = useState(() => toForm(settings));
   const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -1534,6 +1679,12 @@ function AwayView({ rapi, settings, hours, templates, numbers, businessName, onS
   const awayDirty = !same(form.away, initial.away);
   const welcomeDirty = !same(form.welcome, initial.welcome);
   const dirty = awayDirty || welcomeDirty;
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  // A validation message goes away as soon as the form is edited.
+  useEffect(() => setErr(''), [form]);
 
   // Pick up refreshed settings from the panel (Refresh button) when there's nothing unsaved.
   const dirtyRef = useRef(dirty);
@@ -1576,9 +1727,11 @@ function AwayView({ rapi, settings, hours, templates, numbers, businessName, onS
     setErr(v);
     if (v) return;
     setBusy(true);
-    const r = await act(async () => {
-      const out = {};
-      if (awayDirty) {
+    // Saved separately, so one failing doesn't hide that the other went through.
+    const out = {};
+    const failed = [];
+    if (awayDirty) {
+      try {
         out.away = await rapi.saveAway({
           enabled: a.enabled,
           timezone: a.timezone,
@@ -1588,38 +1741,38 @@ function AwayView({ rapi, settings, hours, templates, numbers, businessName, onS
           cooldownHours: Math.max(0, Number(a.cooldownHours) || 0),
           sessionIds: a.sessionIds,
         });
+      } catch (e) {
+        failed.push(`the away message (${e.message})`);
       }
-      if (welcomeDirty) {
+    }
+    if (welcomeDirty) {
+      try {
         out.welcome = await rapi.saveWelcome({
           enabled: w.enabled,
           message: w.message,
           templateId: w.mode === 'template' ? w.templateId : '',
           sessionIds: w.sessionIds,
         });
+      } catch (e) {
+        failed.push(`the welcome message (${e.message})`);
       }
-      return out;
-    }, 'Auto-replies saved');
-    setBusy(false);
-    if (r) {
-      const next = { ...settings, ...r };
-      const nf = toForm(next);
-      // Keep the chosen text/template tab where the server can't tell (template mode with message kept).
-      nf.away.mode = r.away ? nf.away.mode : form.away.mode;
-      nf.welcome.mode = r.welcome ? nf.welcome.mode : form.welcome.mode;
-      setInitial(nf);
-      setForm(nf);
-      onSaved(r);
     }
+    setBusy(false);
+    if (out.away || out.welcome) {
+      // Only the half that saved becomes the new baseline; the other keeps its unsaved edits.
+      const nf = toForm({ ...settings, ...out });
+      const merge = (cur) => ({ away: out.away ? nf.away : cur.away, welcome: out.welcome ? nf.welcome : cur.welcome });
+      setInitial(merge);
+      setForm(merge);
+      onSaved(out);
+    }
+    if (!failed.length) toast('Auto-replies saved');
+    else if (out.away || out.welcome) toast(`The ${out.away ? 'away' : 'welcome'} message was saved, but we couldn’t save ${failed.join(' or ')}`, 'err');
+    else toast(`Couldn’t save ${failed.join(' or ')}`, 'err');
   };
 
   return (
     <div className="stack" style={{ gap: 16 }}>
-      {err && (
-        <Banner tone="err" icon="alert">
-          {err}
-        </Banner>
-      )}
-
       <div className={`card ar-away ${form.away.enabled ? '' : 'is-off'}`}>
         <div className="card-head">
           <div className="row" style={{ gap: 12 }}>
@@ -1644,7 +1797,7 @@ function AwayView({ rapi, settings, hours, templates, numbers, businessName, onS
         <div className="ar-away-grid">
           <div className="ar-away-col">
             <div className="ar-col-h">Business hours</div>
-            <Field label="Timezone" hint={!form.away.timezone ? `Follows your sub-account timezone${locTz ? '' : ' (not set — using UTC)'}.` : null}>
+            <Field label="Timezone" hint={!form.away.timezone ? `Follows your account timezone${locTz ? '' : ' (not set — using UTC)'}.` : null}>
               <TimezonePicker
                 value={form.away.timezone}
                 onChange={(v) => setAway('timezone', v)}
@@ -1709,13 +1862,14 @@ function AwayView({ rapi, settings, hours, templates, numbers, businessName, onS
               onGoTemplates={onGoTemplates}
             />
             <div className="ar-two">
-              <Field label="Don’t repeat for" hint="Per contact, so a chatty customer gets one away reply, not ten.">
+              <Field label="Don’t repeat for (hours)" hint="Per contact, so a chatty customer gets one away reply, not ten.">
                 <div className="ar-suffix">
                   <input
                     className="input tnum"
                     type="number"
                     min={0}
                     max={720}
+                    aria-label="Don’t repeat for, in hours"
                     value={form.away.cooldownHours}
                     onChange={(e) => setAway('cooldownHours', e.target.value === '' ? '' : Math.max(0, Math.min(720, Number(e.target.value))))}
                   />
@@ -1786,9 +1940,10 @@ function AwayView({ rapi, settings, hours, templates, numbers, businessName, onS
 
       {dirty && (
         <div className="ar-savebar">
-          <Icon name="info" size={16} />
-          <span className="grow">
-            Unsaved changes{awayDirty && welcomeDirty ? ' to away & welcome' : awayDirty ? ' to the away message' : ' to the welcome message'}
+          <Icon name={err ? 'alert' : 'info'} size={16} />
+          {/* Validation shows here, next to Save — the page is long and the bar is always in view. */}
+          <span className="grow" role={err ? 'alert' : undefined}>
+            {err || `Unsaved changes${awayDirty && welcomeDirty ? ' to away & welcome' : awayDirty ? ' to the away message' : ' to the welcome message'}`}
           </span>
           <Button
             variant="ghost"
