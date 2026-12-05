@@ -11,6 +11,8 @@ import ConnectNumberModal from './ConnectNumberModal';
 
 const LIVE = new Set(['qr', 'pairing', 'connecting', 'disconnected', 'pending']);
 const NEEDS_RELINK = new Set(['logged_out', 'banned', 'replaced', 'qr_expired']);
+// Paused by policy (agency, plan limit, no plan): the user can't resume these by hand.
+const LOCKED_PAUSE = ['agency_disabled', 'plan_limit', 'no_plan'];
 /** Statuses where a socket exists (or is retrying), so a proxy change can be applied right away. */
 const APPLIABLE = new Set(['connected', 'connecting', 'disconnected']);
 
@@ -334,7 +336,7 @@ function NumberCard({ n, usersById, canManage, busy, onRelink, onResume, onPause
               n.status === 'connected' && { label: 'WhatsApp groups', icon: 'users', onClick: onGroups },
               !n.isDefault && n.status === 'connected' && { label: 'Make default', icon: 'star', onClick: onDefault },
               n.status === 'connected' && { label: 'Pause', icon: 'pause', onClick: onPause },
-              (n.status === 'paused' || n.status === 'disconnected') && { label: resumeLabel, icon: 'play', onClick: onResume },
+              (n.status === 'paused' || n.status === 'disconnected') && !LOCKED_PAUSE.includes(n.pausedReason) && { label: resumeLabel, icon: 'play', onClick: onResume },
               n.status !== 'connected' && { label: 'Share link', icon: 'send', onClick: onShare },
               '-',
               { label: 'Unlink number', icon: 'unlink', danger: true, onClick: onUnlink },
@@ -407,14 +409,14 @@ function NumberCard({ n, usersById, canManage, busy, onRelink, onResume, onPause
 
       {n.lastError && n.status !== 'connected' && <div className="err-note">{n.lastError}</div>}
 
-      {canManage && (relink || ((n.status === 'paused' || n.status === 'disconnected') && n.pausedReason !== 'agency_disabled' && n.pausedReason !== 'plan_limit')) && (
+      {canManage && (relink || ((n.status === 'paused' || n.status === 'disconnected') && !LOCKED_PAUSE.includes(n.pausedReason))) && (
         <div className="lc-ncard-actions">
           {relink && (
             <Button variant="primary" icon="qr" onClick={onRelink}>
               Link again
             </Button>
           )}
-          {(n.status === 'paused' || n.status === 'disconnected') && n.pausedReason !== 'agency_disabled' && n.pausedReason !== 'plan_limit' && (
+          {(n.status === 'paused' || n.status === 'disconnected') && !LOCKED_PAUSE.includes(n.pausedReason) && (
             <Button icon="play" loading={busy} onClick={onResume}>
               {resumeLabel}
             </Button>

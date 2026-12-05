@@ -193,6 +193,8 @@ class InboundService {
 
     // Number settings saved in the UI apply on the next message (no 30s cache lag).
     sessionManager.on('session.settings', ({ sessionId }) => this._sessionCache.delete(String(sessionId)));
+    // Same for status changes, so a pause (or resume) takes effect on the very next message.
+    sessionManager.on('status', ({ sessionId }) => this._sessionCache.delete(String(sessionId)));
     sessionManager.on('messages.upsert', (evt) => this.onUpsert(evt).catch((err) => console.error(`[Inbound] upsert failed | ${formatError(err)}`)));
     sessionManager.on('messages.update', ({ session, updates }) =>
       this.messaging.applyReceipts(session, updates).catch((err) => console.warn(`[Inbound] receipts failed: ${err.message}`)),
@@ -225,7 +227,9 @@ class InboundService {
   async onUpsert({ session, sock, messages, type }) {
     if (type !== 'notify' && type !== 'append') return;
     const doc = await this._session(session.id);
-    if (!doc || !doc.isActive) return;
+    // A paused number (no plan, agency switched it off, manual) never syncs, even if a socket
+    // on another server is still open for a moment.
+    if (!doc || !doc.isActive || doc.status === 'paused') return;
     for (const msg of messages || []) {
       try {
         await this._handle(session, doc, sock, msg, type);

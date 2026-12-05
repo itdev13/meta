@@ -160,6 +160,7 @@ class NumbersService {
   /** Reconnect a disconnected / manually paused number without re-scanning. */
   async resume(auth, locationId, sessionId) {
     const ev = await this.access.ensureCanManageNumbers(auth, locationId);
+    await this.subscription.ensureEntitled(locationId);
     const doc = await this.get(locationId, sessionId);
     if (!doc.registered) throw httpError('This number needs to be linked again — scan a new QR code.', 409, 'NEEDS_RELINK');
     if (doc.status === 'paused') await this._ensureSlot(locationId, ev, doc._id);
@@ -283,10 +284,15 @@ class NumbersService {
 
   // ── Policy enforcement (agency toggles, plan changes, uninstall) ──────
 
-  /** Pause numbers beyond the effective limit (keeps the most recently active), resume plan-paused ones under it. */
+  /**
+   * Pause numbers beyond the effective limit (keeps the most recently active), resume plan-paused
+   * ones under it. Without an active plan every number is paused, so nothing syncs in either
+   * direction until a plan is active again.
+   */
   async reconcile(locationId) {
     const ev = await this.access.evaluate(locationId);
     if (!ev.allowed) return this.pauseLocation(locationId, 'agency_disabled');
+    if (!ev.subscription.entitled) return this.pauseLocation(locationId, 'no_plan');
 
     const live = await WaSession.find({ locationId, isActive: true, status: { $nin: [...TERMINAL, 'paused'] } })
       .sort({ isDefault: -1, lastMessageAt: -1, createdAt: 1 })
@@ -296,7 +302,7 @@ class NumbersService {
     }
     let free = ev.numberLimit - Math.min(live.length, ev.numberLimit);
     if (free > 0) {
-      const paused = await WaSession.find({ locationId, status: 'paused', pausedReason: { $in: ['plan_limit', 'agency_disabled'] }, registered: true })
+      const paused = await WaSession.find({ locationId, status: 'paused', pausedReason: { $in: ['plan_limit', 'agency_disabled', 'no_plan'] }, registered: true })
         .sort({ isDefault: -1, lastMessageAt: -1 })
         .lean();
       for (const s of paused) {
@@ -313,6 +319,31 @@ class NumbersService {
     const live = await WaSession.find({ locationId, status: { $nin: [...TERMINAL, 'paused'] } }).select('_id').lean();
     for (const s of live) await this.manager.stop(s._id, { status: 'paused', pausedReason: reason });
     return { paused: live.length };
+  }
+
+  /**
+   * Safety net for plan changes that arrive without a webhook (or while we were down): pause the
+   * numbers of every sub-account that has no active plan, and bring back the ones paused for
+   * that reason once a plan is active again. Runs at boot and on a timer.
+   */
+  async enforcePlans() {
+    if (!this.subscription.required) return { paused: 0, resumed: 0 };
+    const [live, waiting] = await Promise.all([
+      WaSession.distinct('locationId', { isActive: true, status: { $nin: [...TERMINAL, 'paused'] } }),
+      WaSession.distinct('locationId', { status: 'paused', pausedReason: 'no_plan', registered: true }),
+    ]);
+    const subs = await this.subscription.statusMap([...new Set([...live, ...waiting])]);
+    const out = { paused: 0, resumed: 0 };
+    for (const locationId of live) {
+      if (subs[locationId]?.entitled) continue;
+      out.paused += (await this.pauseLocation(locationId, 'no_plan')).paused;
+    }
+    for (const locationId of waiting) {
+      if (!subs[locationId]?.entitled) continue;
+      await this.reconcile(locationId);
+      out.resumed += 1;
+    }
+    return out;
   }
 
   async logoutLocation(locationId) {

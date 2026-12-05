@@ -282,14 +282,14 @@ function SubscriptionBanner({ sub, onPlans }) {
     <Banner
       tone={pastDue ? 'err' : 'warn'}
       icon="card"
-      title={pastDue ? 'Payment failed — sending is paused' : 'No active plan'}
+      title={pastDue ? 'Payment failed — WhatsApp is paused' : 'No active plan'}
       action={
         <Button size="sm" variant="primary" onClick={onPlans}>
           {pastDue ? 'Fix billing' : 'Choose a plan'}
         </Button>
       }
     >
-      Incoming messages still sync, but replies from the CRM and workflows won’t send until a plan is active.
+      Your numbers are paused: WhatsApp messages won’t sync to the CRM and replies won’t send until a plan is active.
     </Banner>
   );
 }

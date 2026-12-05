@@ -12,8 +12,8 @@ function currentSummary(sub, access) {
     const limit = access.numberLimit ?? access.planNumberLimit;
     return { tone: 'ok', icon: 'check', t: `${sub.plan?.name || 'Active'} plan`, d: limit ? `Up to ${plural(limit, 'number')} on this account.` : 'Your plan is active.' };
   }
-  if (sub.status === 'past_due') return { tone: 'err', icon: 'alert', t: 'Payment failed', d: 'Sending is paused until billing is fixed in your CRM.' };
-  return { tone: 'warn', icon: 'card', t: 'No active plan', d: 'Incoming messages still sync. Choose a plan to send from the CRM and workflows.' };
+  if (sub.status === 'past_due') return { tone: 'err', icon: 'alert', t: 'Payment failed', d: 'Your numbers are paused and messages don’t sync until billing is fixed in your CRM.' };
+  return { tone: 'warn', icon: 'card', t: 'No active plan', d: 'Your numbers are paused and messages don’t sync. Choose a plan to turn WhatsApp back on.' };
 }
 
 export default function PlansPanel({ sub, plans, access }) {

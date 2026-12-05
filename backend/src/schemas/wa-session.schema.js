@@ -33,7 +33,7 @@ const WaSessionSchema = new mongoose.Schema(
     platform: { type: String, default: '' },
 
     status: { type: String, enum: STATUSES, default: 'pending', index: true },
-    pausedReason: { type: String, enum: ['', 'agency_disabled', 'plan_limit', 'manual'], default: '' },
+    pausedReason: { type: String, enum: ['', 'agency_disabled', 'plan_limit', 'no_plan', 'manual'], default: '' },
     isActive: { type: Boolean, default: true, index: true },
     isDefault: { type: Boolean, default: false },
     registered: { type: Boolean, default: false }, // creds.registered — has ever completed pairing

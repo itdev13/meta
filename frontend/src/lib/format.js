@@ -48,6 +48,7 @@ export const STATUS_META = {
 export const PAUSE_REASON = {
   agency_disabled: 'Paused by your agency',
   plan_limit: 'Paused — over plan limit',
+  no_plan: 'Paused — no active plan',
   manual: 'Paused',
 };
 

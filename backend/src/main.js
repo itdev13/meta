@@ -155,6 +155,19 @@ async function bootstrap() {
     logger.info('='.repeat(50));
   });
 
+  // Sub-accounts without an active plan don't sync: pause their numbers before restoring the
+  // rest, then re-check on a timer (also resumes them once a plan is active again).
+  const enforcePlans = () =>
+    numbersService
+      .enforcePlans()
+      .then((r) => {
+        if (r.paused || r.resumed) logger.info('💳 Plan check', { numbersPaused: r.paused, subAccountsResumed: r.resumed });
+      })
+      .catch((err) => logger.error('❌ Plan check failed', { error: formatError(err) }));
+  await enforcePlans();
+  const planTimer = setInterval(enforcePlans, 15 * 60 * 1000);
+  if (planTimer.unref) planTimer.unref();
+
   sessionManager.restoreAll().catch((err) => logger.error('❌ Session restore failed', { error: formatError(err) }));
 
   const shutdown = async (signal) => {

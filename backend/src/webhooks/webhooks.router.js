@@ -175,8 +175,10 @@ function createWebhooksRouter({ messagingService, subscriptionService, numbersSe
   async function onPaymentStatus(p) {
     const status = String(p.paymentStatus || p.status || '').toUpperCase();
     if (!p.locationId) return;
-    if (status === 'FAILED') await subscriptionService.setStatus(p.locationId, 'past_due');
-    else if (['COMPLETE', 'COMPLETED', 'SUCCESS'].includes(status)) {
+    if (status === 'FAILED') {
+      await subscriptionService.setStatus(p.locationId, 'past_due');
+      await numbersService.reconcile(p.locationId); // no active plan → numbers pause, nothing syncs
+    } else if (['COMPLETE', 'COMPLETED', 'SUCCESS'].includes(status)) {
       await subscriptionService.setStatus(p.locationId, 'active');
       await numbersService.reconcile(p.locationId);
     }
