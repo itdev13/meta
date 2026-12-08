@@ -12,7 +12,7 @@
     "lint": "eslint \"src/**/*.js\""
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "6.7.24",
+    "@whiskeysockets/baileys": "7.1.1",
     "axios": "^1.7.9",
     "cors": "^2.8.5",
     "crypto-js": "^4.2.0",
