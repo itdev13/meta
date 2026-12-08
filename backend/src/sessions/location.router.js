@@ -57,7 +57,6 @@ function createLocationRouter({ guards, numbersService, accessService, subscript
     }),
   );
 
-  router.get('/activity', wrap((req) => numbersService.activity(req.locationId, req.query)));
 
   router.get('/subscription', wrap((req) => subscriptionService.getStatus(req.locationId)));
   router.get('/plans', wrap((req) => subscriptionService.listPlans(req.locationId)));

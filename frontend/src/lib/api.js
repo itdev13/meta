@@ -70,7 +70,6 @@ export const loc = (locationId) => {
     cancel: (id) => api.post(`${base}/numbers/${id}/cancel`),
     unlink: (id) => api.del(`${base}/numbers/${id}`),
     test: (id, body) => api.post(`${base}/numbers/${id}/test`, body),
-    activity: (q = {}) => api.get(`${base}/activity?${new URLSearchParams(q)}`),
     automations: () => api.get(`${base}/automations`),
     requestAccess: (message) => api.post(`${base}/access-request`, { message }),
     alerts: () => api.get(`${base}/alerts`),

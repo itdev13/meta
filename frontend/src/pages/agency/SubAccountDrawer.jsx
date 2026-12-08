@@ -4,7 +4,6 @@ import { useLiveStatus } from '../../lib/live';
 import { subscriptionLabel } from '../../lib/format';
 import { Avatar, Button, Drawer, Field, LoadError, Pill, Skeleton, Toggle, useAction, useDiscardGuard } from '../../components/ui';
 import NumbersPanel from '../../components/NumbersPanel';
-import ActivityFeed from '../../components/ActivityFeed';
 
 /** Everything about one sub-account, from the agency's side. */
 export default function SubAccountDrawer({ s, isAdmin, onClose, onChanged, onToggle, busy }) {
@@ -15,7 +14,6 @@ export default function SubAccountDrawer({ s, isAdmin, onClose, onChanged, onTog
   const [cap, setCap] = useState(s.numberLimitOverride ?? '');
   const [note, setNote] = useState(s.note || '');
   const [saving, setSaving] = useState(false);
-  const [feedKey, setFeedKey] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -144,19 +142,9 @@ export default function SubAccountDrawer({ s, isAdmin, onClose, onChanged, onTog
             onChanged={() => {
               load();
               onChanged();
-              setFeedKey((k) => k + 1);
             }}
           />
         )}
-      </div>
-
-      <div>
-        <div className="section-title" style={{ marginTop: 6 }}>
-          Recent activity
-        </div>
-        <div className="card">
-          <ActivityFeed locationId={s.id} numbers={detail?.numbers || []} limit={15} refreshKey={feedKey} compact />
-        </div>
       </div>
     </Drawer>
     {discardDialog}

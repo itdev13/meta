@@ -8,7 +8,6 @@ import { Icon } from '../../components/icons';
 import NumbersPanel from '../../components/NumbersPanel';
 import NumberSelectionPanel from '../../components/NumberSelectionPanel';
 import AlertsPanel from '../../components/AlertsPanel';
-import ActivityFeed from '../../components/ActivityFeed';
 import ConnectNumberModal from '../../components/ConnectNumberModal';
 import AutomationsPanel from './AutomationsPanel';
 import PlansPanel from './PlansPanel';
@@ -17,7 +16,7 @@ import RulesPanel from './RulesPanel';
 import ConsentPanel from './ConsentPanel';
 import Topbar from '../../components/Topbar';
 
-const TABS = ['numbers', 'activity', 'analytics', 'rules', 'consent', 'automations', 'plan'];
+const TABS = ['numbers', 'analytics', 'rules', 'consent', 'automations', 'plan'];
 
 export default function LocationApp({ user }) {
   const api = loc(user.locationId);
@@ -34,7 +33,6 @@ export default function LocationApp({ user }) {
       openTab(next);
     });
   };
-  const [feedKey, setFeedKey] = useState(0);
   const [firstLink, setFirstLink] = useState(false);
   const [loadedAt, setLoadedAt] = useState(null);
   const [reloading, setReloading] = useState(false);
@@ -104,7 +102,6 @@ export default function LocationApp({ user }) {
         onTab={setTab}
         tabs={[
           { value: 'numbers', label: 'Numbers', icon: 'phone', count: attention || null },
-          { value: 'activity', label: 'Activity', icon: 'message' },
           { value: 'analytics', label: 'Analytics', icon: 'chart' },
           { value: 'rules', label: 'Auto-replies', icon: 'zap' },
           { value: 'consent', label: 'Consent', icon: 'shield' },
@@ -150,8 +147,8 @@ export default function LocationApp({ user }) {
                     icon="alert"
                     tone={stats.failed24h ? 'alert' : 'calm'}
                     value={stats.failed24h.toLocaleString()}
-                    hint={stats.failed24h ? 'See Activity for the reasons' : 'Every message went through'}
-                    onClick={stats.failed24h ? () => setTab('activity') : null}
+                    hint={stats.failed24h ? 'See Analytics for the reasons' : 'Every message went through'}
+                    onClick={stats.failed24h ? () => setTab('analytics') : null}
                   />
                 </KpiGrid>
                 {attention > 0 && (
@@ -165,10 +162,7 @@ export default function LocationApp({ user }) {
                   limit={access.numberLimit}
                   canManage={!managedByAgency && sub.entitled}
                   lockedReason={!sub.entitled ? 'Choose a plan to link numbers.' : lockedReason}
-                  onChanged={() => {
-                    load();
-                    setFeedKey((k) => k + 1);
-                  }}
+                  onChanged={load}
                 />
                 <div className="al-mount">
                   <AlertsPanel locationId={user.locationId} />
@@ -180,47 +174,6 @@ export default function LocationApp({ user }) {
                 )}
               </>
             ))}
-
-          {tab === 'activity' && (
-            <>
-              <PageHeader
-                eyebrow="Live feed"
-                title="Activity"
-                description="The latest messages across all linked numbers, with delivery status from WhatsApp."
-                actions={
-                  <Button icon="refresh" onClick={() => setFeedKey((k) => k + 1)}>
-                    Refresh
-                  </Button>
-                }
-              />
-              <section className="card lc-card flush lc-feed-card">
-                <header className="lc-card-head">
-                  <span className="lc-card-ic tone-brand">
-                    <Icon name="message" size={15} />
-                  </span>
-                  <div className="lc-card-title">
-                    <h3>Latest messages</h3>
-                    <p>{numbers.length ? `Across ${plural(numbers.length, 'linked number')}` : 'No numbers linked yet'}</p>
-                  </div>
-                  <ul className="lc-feed-legend" aria-label="Legend">
-                    <li>
-                      <span className="lc-dir-dot in" />
-                      Received
-                    </li>
-                    <li>
-                      <span className="lc-dir-dot out" />
-                      Sent
-                    </li>
-                    <li>
-                      <span className="lc-dir-dot fail" />
-                      Failed
-                    </li>
-                  </ul>
-                </header>
-                <ActivityFeed locationId={user.locationId} numbers={numbers} refreshKey={feedKey} />
-              </section>
-            </>
-          )}
 
           {tab === 'analytics' && <AnalyticsPanel locationId={user.locationId} numbers={numbers} onGoNumbers={() => setTab('numbers')} />}
           {tab === 'rules' && <RulesPanel locationId={user.locationId} numbers={numbers} onDirtyChange={setPanelDirty} />}

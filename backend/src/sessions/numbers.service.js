@@ -1,6 +1,5 @@
 const WaSession = require('../schemas/wa-session.schema');
 const MessageLog = require('../schemas/message-log.schema');
-const ContactMapping = require('../schemas/contact-mapping.schema');
 const { clearAuthState } = require('../whatsapp/mongo-auth-state');
 const { digits } = require('../whatsapp/jid');
 
@@ -244,38 +243,6 @@ class NumbersService {
       this.manager.emit('session.settings', { sessionId: String(doc._id), locationId });
     }
     return this._public(await WaSession.findById(doc._id).lean());
-  }
-
-  async activity(locationId, { sessionId, limit = 50, before } = {}) {
-    const q = { locationId };
-    if (sessionId) q.sessionId = String(sessionId);
-    if (before) q.createdAt = { $lt: new Date(before) };
-    const rows = await MessageLog.find(q).sort({ createdAt: -1 }).limit(Math.min(200, Number(limit) || 50)).lean();
-    const pnPhone = (jid) => (jid && jid.endsWith('@s.whatsapp.net') ? `+${jid.split('@')[0]}` : '');
-    // WhatsApp often gives only the hidden id (LID) for messages typed on the phone, so the row
-    // has no phone of its own — take it (and group names) from the linked contact.
-    const need = [...new Set(rows.filter((r) => r.ghlContactId && (r.isGroup || !pnPhone(r.waJid))).map((r) => r.ghlContactId))];
-    const byContact = new Map();
-    if (need.length) {
-      const maps = await ContactMapping.find({ locationId, ghlContactId: { $in: need } }).select('ghlContactId phone waJid groupSubject').lean();
-      for (const m of maps) byContact.set(m.ghlContactId, m);
-    }
-    return rows.map((r) => ({
-      id: String(r._id),
-      sessionId: r.sessionId,
-      direction: r.direction,
-      source: r.source,
-      kind: r.kind,
-      isGroup: !!r.isGroup,
-      // Only system lines (calls). Older rows may still hold message text — never send it.
-      preview: r.kind === 'call' ? r.preview : '',
-      status: r.status,
-      error: r.error,
-      phone: r.isGroup ? '' : pnPhone(r.waJid) || byContact.get(r.ghlContactId)?.phone || pnPhone(byContact.get(r.ghlContactId)?.waJid),
-      groupName: r.isGroup ? byContact.get(r.ghlContactId)?.groupSubject || '' : '',
-      ghlContactId: r.ghlContactId || null,
-      at: r.createdAt,
-    }));
   }
 
   async stats(locationId) {
