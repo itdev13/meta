@@ -219,7 +219,8 @@ async function contactCounts(match, since) {
 }
 
 async function conversationRows(match) {
-  const rows = await MessageLog.find({ ...match, isGroup: { $ne: true }, waJid: { $type: 'string' } })
+  // Failed sends never reached the customer — they are not part of a conversation.
+  const rows = await MessageLog.find({ ...match, isGroup: { $ne: true }, waJid: { $type: 'string' }, status: { $ne: 'failed' } })
     .select('sessionId locationId waJid direction source createdAt -_id')
     .sort({ createdAt: -1 })
     .limit(ROW_CAP + 1)
@@ -261,6 +262,7 @@ class AnalyticsService {
 
     const perSession = new Map();
     for (const r of f.bySession) {
+      if (!r._id.id) continue; // a send that failed before a number was picked — in the totals only
       const c = perSession.get(r._id.id) || emptyCounts();
       addCount(c, r._id.d, r._id.s, r.n);
       perSession.set(r._id.id, c);

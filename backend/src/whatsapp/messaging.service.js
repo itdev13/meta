@@ -19,6 +19,14 @@ function codedError(message, code, statusCode = 400) {
  * and workflow actions. Picks which linked number to use, resolves the recipient, builds the
  * Baileys payload, pushes it through the paced SendQueue and logs it.
  */
+/** Short, user-readable reason for the Activity feed. Coded errors already carry one. */
+function failureReason(error) {
+  if (error?.code && error.message) return String(error.message).slice(0, 300);
+  const wa = error?.data ?? error?.output?.statusCode;
+  const msg = String(error?.message || 'Send failed');
+  return (wa ? `WhatsApp rejected the message (${msg}, ${wa})` : msg).slice(0, 300);
+}
+
 class MessagingService {
   constructor({ sessionManager, sendQueue, contactService, ghlService, accessService, subscriptionService }) {
     this.manager = sessionManager;
@@ -175,7 +183,41 @@ class MessagingService {
    *   groupJid: (optional, feature: groups) send to this WhatsApp group instead of a person.
    *             A GHL contact whose mapping isGroup is also sent to its group automatically.
    */
-  async send({ locationId, contactId, phone, text, attachments = [], source, ghlMessageId, preferredSessionId, mirror = false, bypassConsent = false, meta = {}, groupJid, senderUserId }) {
+  async send(args) {
+    const trace = {};
+    try {
+      return await this._send(args, trace);
+    } catch (error) {
+      await this._logFailure(args, trace, error);
+      throw error;
+    }
+  }
+
+  /**
+   * A send that failed before WhatsApp accepted it leaves no MessageLog row of its own, so it
+   * would be invisible to the Failed count, Activity and Analytics. Record it (best-effort).
+   */
+  async _logFailure({ locationId, contactId, source, ghlMessageId }, trace, error) {
+    if (!locationId || !source) return;
+    const session = trace.session;
+    await MessageLog.create({
+      locationId,
+      companyId: session?.companyId,
+      sessionId: session ? String(session._id) : undefined,
+      direction: 'outbound',
+      source,
+      isGroup: !!trace.group,
+      waJid: trace.jid || trace.group || undefined,
+      ghlMessageId,
+      ghlContactId: contactId,
+      kind: 'text',
+      status: 'failed',
+      error: failureReason(error),
+      routedBy: trace.routedBy,
+    }).catch((err) => console.warn(`[Send] failure log failed: ${err.message}`));
+  }
+
+  async _send({ locationId, contactId, phone, text, attachments = [], source, ghlMessageId, preferredSessionId, mirror = false, bypassConsent = false, meta = {}, groupJid, senderUserId }, trace = {}) {
     await this.subscription.ensureEntitled(locationId);
     const ev = await this.access.ensureAllowed(locationId);
 
@@ -193,6 +235,7 @@ class MessagingService {
     let mapping = contactId ? await this.contacts.findByContact(locationId, contactId) : null;
     if (explicitGroup && !(mapping?.isGroup && mapping.waJid === explicitGroup)) mapping = await this.contacts.findGroup(locationId, explicitGroup);
     const targetGroup = explicitGroup || (mapping?.isGroup && isGroupJid(mapping.waJid) ? mapping.waJid : null);
+    trace.group = targetGroup;
     if (targetGroup) meta = { ...meta, isGroup: true, groupJid: targetGroup };
 
     let recipientPhone = phone;
@@ -211,7 +254,10 @@ class MessagingService {
     } else {
       ({ session, routedBy, text } = await this.pickRoute(locationId, { preferredSessionId, mapping, text, contactId, senderUserId }));
     }
+    trace.session = session;
+    trace.routedBy = routedBy;
     const jid = await this._recipient(session, { mapping, phone: recipientPhone, groupJid: targetGroup });
+    trace.jid = jid;
 
     if (contactId && !mapping && isPnJid(jid)) {
       mapping = await this.contacts.linkOutbound({ locationId, ghlContactId: contactId, sessionId: String(session._id), pnJid: jid });

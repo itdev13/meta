@@ -1,5 +1,6 @@
 const WaSession = require('../schemas/wa-session.schema');
 const MessageLog = require('../schemas/message-log.schema');
+const ContactMapping = require('../schemas/contact-mapping.schema');
 const { clearAuthState } = require('../whatsapp/mongo-auth-state');
 const { digits } = require('../whatsapp/jid');
 
@@ -250,6 +251,15 @@ class NumbersService {
     if (sessionId) q.sessionId = String(sessionId);
     if (before) q.createdAt = { $lt: new Date(before) };
     const rows = await MessageLog.find(q).sort({ createdAt: -1 }).limit(Math.min(200, Number(limit) || 50)).lean();
+    const pnPhone = (jid) => (jid && jid.endsWith('@s.whatsapp.net') ? `+${jid.split('@')[0]}` : '');
+    // WhatsApp often gives only the hidden id (LID) for messages typed on the phone, so the row
+    // has no phone of its own — take it (and group names) from the linked contact.
+    const need = [...new Set(rows.filter((r) => r.ghlContactId && (r.isGroup || !pnPhone(r.waJid))).map((r) => r.ghlContactId))];
+    const byContact = new Map();
+    if (need.length) {
+      const maps = await ContactMapping.find({ locationId, ghlContactId: { $in: need } }).select('ghlContactId phone waJid groupSubject').lean();
+      for (const m of maps) byContact.set(m.ghlContactId, m);
+    }
     return rows.map((r) => ({
       id: String(r._id),
       sessionId: r.sessionId,
@@ -261,7 +271,8 @@ class NumbersService {
       preview: r.kind === 'call' ? r.preview : '',
       status: r.status,
       error: r.error,
-      phone: r.waJid && r.waJid.endsWith('@s.whatsapp.net') ? `+${r.waJid.split('@')[0]}` : '',
+      phone: r.isGroup ? '' : pnPhone(r.waJid) || byContact.get(r.ghlContactId)?.phone || pnPhone(byContact.get(r.ghlContactId)?.waJid),
+      groupName: r.isGroup ? byContact.get(r.ghlContactId)?.groupSubject || '' : '',
       ghlContactId: r.ghlContactId || null,
       at: r.createdAt,
     }));
@@ -275,9 +286,9 @@ class NumbersService {
     ]);
     const out = { inbound24h: 0, outbound24h: 0, failed24h: 0 };
     for (const r of rows) {
-      if (r._id.d === 'inbound') out.inbound24h += r.n;
+      if (r._id.s === 'failed') out.failed24h += r.n; // never reached WhatsApp — not "sent"
+      else if (r._id.d === 'inbound') out.inbound24h += r.n;
       else out.outbound24h += r.n;
-      if (r._id.s === 'failed') out.failed24h += r.n;
     }
     return out;
   }

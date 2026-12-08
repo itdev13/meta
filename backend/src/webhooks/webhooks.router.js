@@ -36,7 +36,8 @@ function createWebhooksRouter({ messagingService, subscriptionService, numbersSe
     logger.info('📤 Outbound message from CRM', { locationId, contactId, messageId, attachments: Array.isArray(attachments) ? attachments.length : 0, userId });
 
     try {
-      if (await MessageLog.exists({ locationId, ghlMessageId: messageId })) return; // GHL retry
+      // GHL retry of a message we already handled (a recorded failure may be retried).
+      if (await MessageLog.exists({ locationId, ghlMessageId: messageId, status: { $ne: 'failed' } })) return;
       await messagingService.send({
         locationId,
         contactId,

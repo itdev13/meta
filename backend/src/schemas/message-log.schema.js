@@ -9,7 +9,8 @@ const MessageLogSchema = new mongoose.Schema(
   {
     locationId: { type: String, required: true, index: true },
     companyId: { type: String, index: true },
-    sessionId: { type: String, required: true, index: true },
+    // Empty only for a send that failed before a number was picked (no number connected, no plan…).
+    sessionId: { type: String, index: true },
     direction: { type: String, enum: ['inbound', 'outbound'], required: true },
     // ghl = agent sent from the CRM, workflow = workflow action, phone = typed on the phone,
     // contact = the customer wrote to us, auto = auto-reply / keyword rule / opt-out confirmation.

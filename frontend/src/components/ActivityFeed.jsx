@@ -199,14 +199,19 @@ export default function ActivityFeed({
                         <span className="af-who-t">
                           {SOURCE[r.source] || r.source}
                           {compact && <span className="af-sub">{kind}</span>}
+                          {failed && r.error && (
+                            <span className="af-sub af-err">{r.error}</span>
+                          )}
                         </span>
                       </span>
                     </td>
-                    <td className="tnum af-phone">
+                    <td
+                      className={r.isGroup ? "af-group" : "tnum af-phone"}
+                    >
                       {r.phone
                         ? formatPhone(r.phone)
                         : r.isGroup
-                          ? "Group"
+                          ? r.groupName || "Group"
                           : "—"}
                     </td>
                     <td className="af-via">{via || "—"}</td>
