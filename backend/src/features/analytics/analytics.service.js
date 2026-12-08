@@ -4,19 +4,20 @@ const { DAY, validTimeZone, rangeWindow } = require('./time');
 const { analyzeConversations } = require('./conversations');
 
 /**
- * Analytics over MessageLog (90-day TTL, so 90d is the longest honest window).
+ * Analytics over MessageLog (records expire after MessageLog.RETENTION_DAYS, default 30, so 30d
+ * is the longest honest window).
  *
  * Cost model, per request:
  *   1. One $facet aggregation over the range, $match first on {locationId|companyId, createdAt}
  *      (both have compound indexes). Every facet is a $group → output is small and bounded.
- *   2. One contacts aggregation over the 90-day retention window, inbound only, grouped by waJid →
+ *   2. One contacts aggregation over the retention window, inbound only, grouped by waJid →
  *      two counts (unique in range, first seen in range).
  *   3. One bounded find() for reply rate / first response: most recent ROW_CAP rows of the range,
  *      projection of 6 small fields, index-ordered by createdAt. If truncated, the response says so.
  * Results are cached in-process for CACHE_MS per (scope, params).
  */
-const RANGES = { '7d': 7, '30d': 30, '90d': 90 };
-const RETENTION_DAYS = 90;
+const RANGES = { '7d': 7, '30d': 30 };
+const RETENTION_DAYS = MessageLog.RETENTION_DAYS;
 const ROW_CAP = 50_000;
 const CACHE_MS = 60_000;
 const CACHE_MAX = 500;
@@ -213,7 +214,7 @@ async function contactCounts(match, since) {
   return {
     unique: r?.unique || 0,
     new: r?.newContacts || 0,
-    // With a 90-day TTL, "new" means "no inbound in the retained history before this range".
+    // With a retention TTL, "new" means "no inbound in the retained history before this range".
     newBasis: `first inbound within the last ${RETENTION_DAYS} days of history`,
   };
 }

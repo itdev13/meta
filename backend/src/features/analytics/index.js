@@ -3,8 +3,8 @@ const { AnalyticsService } = require('./analytics.service');
 /**
  * Analytics feature — read-only, no hooks. Everything is derived from MessageLog.
  *
- *   GET /api/locations/:locationId/analytics?range=7d|30d|90d&sessionId=&tz=Area/City
- *   GET /api/agency/analytics?range=7d|30d|90d&tz=Area/City
+ *   GET /api/locations/:locationId/analytics?range=7d|30d&sessionId=&tz=Area/City
+ *   GET /api/agency/analytics?range=7d|30d&tz=Area/City
  *
  * `tz` (IANA) buckets days and the hour-of-week heatmap; invalid or missing → UTC.
  * Both respond with the usual { success, data } envelope.

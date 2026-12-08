@@ -8,7 +8,6 @@ import { formatPhone, statusMeta, timeAgo } from '../../lib/format';
 export const RANGES = [
   { value: '7d', label: '7 days' },
   { value: '30d', label: '30 days' },
-  { value: '90d', label: '90 days' },
 ];
 
 /** Fixed order = fixed color (identity follows the source, never its rank). */
@@ -25,7 +24,7 @@ export const VOLUME_SERIES = [
 ];
 export const FAIL_STRIP = { key: 'failed', label: 'Failed', color: 'var(--viz-fail)' };
 
-export const RANGE_WORDS = { '7d': 'last 7 days', '30d': 'last 30 days', '90d': 'last 90 days' };
+export const RANGE_WORDS = { '7d': 'last 7 days', '30d': 'last 30 days' };
 
 export function rateTone(r, { good = 0.9, warn = 0.75 } = {}) {
   if (r == null) return 'neutral';

@@ -1,9 +1,13 @@
 const mongoose = require('mongoose');
 
+/** How long per-message records are kept (no message content is ever stored). */
+const RETENTION_DAYS = Math.max(7, Number(process.env.MESSAGE_LOG_RETENTION_DAYS) || 30);
+const RETENTION_MS = RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
 /**
  * Every message we moved, both directions. Used for dedup (WhatsApp re-delivers on reconnect),
  * receipt → GHL status mapping (waMessageId ↔ ghlMessageId), echo suppression (our own sends
- * arrive back as fromMe), and the activity feeds. Auto-expires after 90 days.
+ * arrive back as fromMe), and the analytics counts. Auto-expires after RETENTION_DAYS (default 30).
  */
 const MessageLogSchema = new mongoose.Schema(
   {
@@ -30,7 +34,7 @@ const MessageLogSchema = new mongoose.Schema(
     // feature: routing — which rule picked the sending number (outbound only):
     // explicit | override | tag | assigned_user | sender | last_used | default | recent | group
     routedBy: { type: String },
-    expiresAt: { type: Date, default: () => new Date(Date.now() + 90 * 24 * 60 * 60 * 1000), index: { expires: 0 } },
+    expiresAt: { type: Date, default: () => new Date(Date.now() + RETENTION_MS), index: { expires: 0 } },
   },
   { collection: 'message_logs', timestamps: { createdAt: true, updatedAt: true } },
 );
@@ -39,4 +43,19 @@ MessageLogSchema.index({ sessionId: 1, waMessageId: 1 }, { unique: true, partial
 MessageLogSchema.index({ locationId: 1, createdAt: -1 });
 MessageLogSchema.index({ companyId: 1, createdAt: -1 });
 
-module.exports = mongoose.model('MessageLog', MessageLogSchema);
+const MessageLog = mongoose.model('MessageLog', MessageLogSchema);
+
+/**
+ * Records written under an older, longer retention keep their original expiresAt — pull them in
+ * to createdAt + RETENTION_DAYS. Idempotent and cheap (expiresAt is indexed); run once at boot.
+ */
+MessageLog.applyRetention = async () => {
+  const r = await MessageLog.updateMany({ expiresAt: { $gt: new Date(Date.now() + RETENTION_MS) } }, [
+    { $set: { expiresAt: { $min: ['$expiresAt', { $add: ['$createdAt', RETENTION_MS] }] } } },
+  ]);
+  return r.modifiedCount || 0;
+};
+
+MessageLog.RETENTION_DAYS = RETENTION_DAYS;
+
+module.exports = MessageLog;

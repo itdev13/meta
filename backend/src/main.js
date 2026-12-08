@@ -10,6 +10,7 @@ const express = require('express');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const { connectDatabase } = require('./database/connection');
+const MessageLog = require('./schemas/message-log.schema');
 const { formatError } = require('./utils/format-error');
 
 const CryptoService = require('./crypto/crypto.service');
@@ -143,6 +144,11 @@ async function bootstrap() {
 
   cleanupExpiredMedia();
   setInterval(cleanupExpiredMedia, 60 * 60 * 1000);
+
+  // Message records written under an older, longer retention: bring their expiry in line.
+  MessageLog.applyRetention()
+    .then((n) => n && logger.info(`🧹 Message records: retention set to ${MessageLog.RETENTION_DAYS} days`, { updated: n }))
+    .catch((err) => logger.warn('Message record retention update failed', { error: err.message }));
 
   const port = Number(process.env.PORT) || 3025;
   const server = app.listen(port, () => {
