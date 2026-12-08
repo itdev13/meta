@@ -202,10 +202,7 @@ export function SubscriptionPill({ sub, onClick }) {
   if (!sub?.required) return null;
   let tone = 'neutral';
   let label = 'No plan';
-  if (sub.isTrial) {
-    tone = 'info';
-    label = `Trial · ${sub.trialDaysLeft}d left`;
-  } else if (sub.status === 'active') {
+  if (sub.status === 'active' || sub.isTrial) {
     tone = 'ok';
     label = sub.plan?.name || 'Active';
   } else if (sub.status === 'past_due') {
@@ -222,14 +219,7 @@ export function SubscriptionPill({ sub, onClick }) {
 }
 
 function SubscriptionBanner({ sub, onPlans }) {
-  if (!sub?.required || sub.entitled && !(sub.isTrial && sub.trialDaysLeft <= 1)) return null;
-  if (sub.isTrial) {
-    return (
-      <Banner tone="info" icon="info" title="Your free trial ends soon" action={<Button size="sm" onClick={onPlans}>See plans</Button>}>
-        Pick a plan to keep your numbers connected after the trial.
-      </Banner>
-    );
-  }
+  if (!sub?.required || sub.entitled) return null;
   const pastDue = sub.status === 'past_due';
   return (
     <Banner

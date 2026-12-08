@@ -1,14 +1,14 @@
 const mongoose = require('mongoose');
 
 /**
- * Abuse-proof record that a location has ALREADY used its free trial. Written on first
- * install and NEVER deleted (not on uninstall) — so a user can't uninstall/reinstall to
- * get a fresh 3-day trial. Mirrors HelmDesk's TrialLedger.
+ * Abuse-proof record of free-trial use, one row per sub-account. The trial is per AGENCY:
+ * the first row for a companyId starts the window, later sub-accounts share it.
+ * NEVER deleted (not on uninstall) — so uninstall/reinstall can't get a fresh trial.
  */
 const TrialLedgerSchema = new mongoose.Schema(
   {
     locationId: { type: String, required: true, unique: true, index: true },
-    companyId: { type: String },
+    companyId: { type: String, index: true },
     firstTrialStartedAt: { type: Date, default: Date.now },
     trialEndsAt: { type: Date },
     planId: { type: String },

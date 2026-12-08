@@ -9,7 +9,7 @@ const DAY = 24 * 60 * 60 * 1000;
 /**
  * Per sub-account subscription entitlement. GHL Marketplace collects the monthly fee (and the
  * agency can rebill it); we mirror the status, map planId → numberLimit, and run a one-time
- * trial recorded in TrialLedger (never deleted, so reinstalling can't reset it).
+ * trial per agency recorded in TrialLedger (never deleted, so reinstalling can't reset it).
  *
  * PLANS_JSON: {"<ghlPlanId>":{"name":"Starter","priceUsd":29,"numberLimit":1}, ...}
  *
@@ -23,7 +23,6 @@ class SubscriptionService {
   constructor() {
     this.required = process.env.SUBSCRIPTION_REQUIRED !== 'false';
     this.trialDays = process.env.TRIAL_DAYS === undefined ? 3 : Number(process.env.TRIAL_DAYS);
-    this.graceDays = Number(process.env.TRIAL_CONVERT_GRACE_DAYS) || 4;
     this.internalNumberLimit = Number(process.env.INTERNAL_NUMBER_LIMIT) || 10;
     this.plans = {};
     try {
@@ -102,9 +101,8 @@ class SubscriptionService {
 
     const now = new Date();
     const update = { ...meta };
-    const usedTrial = await TrialLedger.exists({ locationId });
-    if (this.trialDays > 0 && !usedTrial) {
-      const trialEndsAt = new Date(now.getTime() + this.trialDays * DAY);
+    const trialEndsAt = await this.trialWindow(locationId, companyId, now);
+    if (trialEndsAt) {
       update.status = 'trialing';
       update.trialEndsAt = trialEndsAt;
       await TrialLedger.updateOne(
@@ -112,18 +110,37 @@ class SubscriptionService {
         { $setOnInsert: { locationId, companyId, firstTrialStartedAt: now, trialEndsAt, planId: plan.planId } },
         { upsert: true },
       );
-    } else if (planId) {
-      // Reinstall with a plan selected on the marketplace → paid straight away.
+    } else {
+      // Trial already used → paid from install. If the agency doesn't pay, the marketplace
+      // uninstalls the app and the UNINSTALL webhook cancels this.
       update.status = 'active';
+      update.trialEndsAt = null;
       update.currentPeriodStart = now;
       update.currentPeriodEnd = new Date(now.getTime() + 30 * DAY);
-    } else {
-      update.status = 'inactive';
     }
     update.canceledAt = null;
     await Subscription.updateOne({ locationId }, { $set: update }, { upsert: true });
     console.log(`[Subscription] ${locationId} → ${update.status} (${plan.name})`);
     return Subscription.findOne({ locationId });
+  }
+
+  /**
+   * One free trial per AGENCY. The first sub-account to install starts a TRIAL_DAYS window for the
+   * whole agency; sub-accounts installed inside that window share its end date, later ones start paid.
+   * Ledger rows are never deleted, so uninstalling/reinstalling can't restart it.
+   * Returns the trial end date, or null when there's no trial left.
+   */
+  async trialWindow(locationId, companyId, now = new Date()) {
+    if (!(this.trialDays > 0)) return null;
+    if (await TrialLedger.exists({ locationId })) return null;
+    if (companyId) {
+      const first = await TrialLedger.findOne({ companyId }).sort({ firstTrialStartedAt: 1 }).lean();
+      if (first) {
+        const ends = first.trialEndsAt || new Date(new Date(first.firstTrialStartedAt).getTime() + this.trialDays * DAY);
+        return ends > now ? new Date(ends) : null;
+      }
+    }
+    return new Date(now.getTime() + this.trialDays * DAY);
   }
 
   async onPlanChange({ locationId, companyId, appId, planId, raw }) {
@@ -155,10 +172,13 @@ class SubscriptionService {
     await Subscription.updateOne({ locationId }, { $set: { status, ...extra } });
   }
 
-  /** GHL sends no webhook when a trial converts → flip trialing → active after trial + grace. */
+  /**
+   * The marketplace sends no webhook when a trial converts → treat it as paid once the trial ends.
+   * An agency that doesn't pay gets the app uninstalled, and the UNINSTALL webhook cancels it.
+   */
   async maybeConvertExpiredTrial(sub) {
     if (!sub || sub.status !== 'trialing' || !sub.trialEndsAt) return sub;
-    if (Date.now() < new Date(sub.trialEndsAt).getTime() + this.graceDays * DAY) return sub;
+    if (Date.now() < new Date(sub.trialEndsAt).getTime()) return sub;
     const now = new Date();
     await Subscription.updateOne(
       { locationId: sub.locationId },

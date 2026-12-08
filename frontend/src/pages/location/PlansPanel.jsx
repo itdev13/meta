@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Banner, Button, PageHeader, Pill } from '../../components/ui';
+import { Banner, Button, PageHeader } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { plural } from '../../lib/format';
 
@@ -7,8 +7,7 @@ const PERKS = ['Two-way sync with Conversations', 'Workflow triggers & actions',
 
 function currentSummary(sub, access) {
   if (!sub?.required) return { tone: 'ok', icon: 'check', t: 'WhatsApp is included', d: 'No plan is needed for this account.' };
-  if (sub.isTrial) return { tone: 'info', icon: 'clock', t: `Free trial · ${plural(sub.trialDaysLeft, 'day')} left`, d: 'Pick a plan below to keep your numbers connected after the trial.' };
-  if (sub.status === 'active') {
+  if (sub.status === 'active' || sub.isTrial) {
     const limit = access.numberLimit ?? access.planNumberLimit;
     return { tone: 'ok', icon: 'check', t: `${sub.plan?.name || 'Active'} plan`, d: limit ? `Up to ${plural(limit, 'number')} on this account.` : 'Your plan is active.' };
   }
@@ -26,13 +25,6 @@ export default function PlansPanel({ sub, plans, access }) {
         eyebrow="Billing"
         title="Plan"
         description="Billing runs through your CRM’s marketplace — changes apply instantly."
-        actions={
-          sub?.isTrial ? (
-            <Pill tone="info" dot>
-              Free trial · {sub.trialDaysLeft}d left
-            </Pill>
-          ) : null
-        }
       />
 
       <div className={`lc-current tone-${cur.tone}`}>

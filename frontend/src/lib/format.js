@@ -66,11 +66,8 @@ export function subscriptionLabel(sub) {
   if (!sub || !sub.status || sub.status === 'inactive') {
     return { label: 'Not subscribed', tone: 'neutral', detail: 'Hasn’t picked a plan in the marketplace yet' };
   }
-  if (sub.status === 'trialing') {
-    const days = sub.trialEndsAt ? Math.max(0, Math.ceil((new Date(sub.trialEndsAt) - Date.now()) / 86400000)) : sub.trialDaysLeft;
-    return { label: `Trial · ${days ?? 0}d left`, tone: 'info', detail: `Free trial${limit}` };
-  }
-  if (sub.status === 'active') return { label: sub.planName || sub.plan?.name || 'Active', tone: 'ok', detail: `Paid plan${limit}` };
+  // The trial is tracked server-side only; it reads the same as a paid plan.
+  if (sub.status === 'active' || sub.status === 'trialing') return { label: sub.planName || sub.plan?.name || 'Active', tone: 'ok', detail: `Paid plan${limit}` };
   if (sub.status === 'past_due') return { label: 'Payment failed', tone: 'err', detail: 'The last marketplace payment didn’t go through' };
   if (sub.status === 'canceled') return { label: 'Canceled', tone: 'neutral', detail: 'The plan was canceled in the marketplace' };
   return { label: 'Not subscribed', tone: 'neutral', detail: 'Hasn’t picked a plan in the marketplace yet' };
