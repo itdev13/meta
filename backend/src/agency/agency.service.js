@@ -117,7 +117,17 @@ class AgencyService {
     return { summary, settings, subAccounts, notInstalled, syncedAt, agencyInstalled: await this.auth.hasCompanyToken(companyId) };
   }
 
+  /** Only sub-accounts with the app installed are managed from the agency console. */
+  async _assertInstalled(locationId) {
+    if (await Installation.exists({ locationId, status: 'active' })) return;
+    throw Object.assign(new Error('This sub-account hasn’t installed Greenline yet. Install it from the marketplace first.'), {
+      statusCode: 409,
+      code: 'NOT_INSTALLED',
+    });
+  }
+
   async setAccess(companyId, locationId, patch, updatedBy) {
+    await this._assertInstalled(locationId);
     const row = await this.access.setLocationAccess(companyId, locationId, patch, updatedBy);
     await this.numbers.reconcile(locationId);
     return row;
@@ -127,6 +137,7 @@ class AgencyService {
     const results = [];
     for (const locationId of locationIds.slice(0, 500)) {
       if (!(await this.auth.locationBelongsToCompany(companyId, locationId))) continue;
+      if (!(await Installation.exists({ locationId, status: 'active' }))) continue; // app not installed there
       await this.setAccess(companyId, locationId, { enabled }, updatedBy);
       results.push(locationId);
     }
