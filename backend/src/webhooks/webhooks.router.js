@@ -50,7 +50,16 @@ function createWebhooksRouter({ messagingService, subscriptionService, numbersSe
       // Delivery/read status follows from WhatsApp receipts (MessagingService.applyReceipts).
     } catch (error) {
       const friendly = FRIENDLY[error.code] || error.message || 'WhatsApp send failed';
-      logger.warn('❌ Outbound WhatsApp message failed', { locationId, contactId, messageId, code: error.code, error: formatError(error) });
+      logger.warn('❌ Outbound WhatsApp message failed', {
+        locationId,
+        contactId,
+        messageId,
+        code: error.code,
+        error: formatError(error),
+        // WhatsApp protocol errors (Boom) carry the server's numeric code; the stack says which query failed.
+        waCode: error.data ?? error.output?.statusCode,
+        at: String(error.stack || '').split('\n').slice(1, 6).map((l) => l.trim()).join(' | '),
+      });
       await messagingService.ghl.updateMessageStatus(locationId, messageId, 'failed', { code: (error.code || 'delivery_failed').toLowerCase(), type: 'saas', message: friendly });
       workflowsService
         .fireTrigger(TRIGGERS.MESSAGE_FAILED, locationId, {
