@@ -78,36 +78,37 @@ The app reads the logged-in user's context and shows either the agency console o
 **Pricing** (if charging): create your plans, for example Starter, Growth and Scale. Copy each **plan ID** for `PLANS_JSON` in step 2, along with how many numbers each plan allows.
 
 **Workflow triggers** (Modules → Workflows → Triggers). Add each one, keyed exactly as shown:
+- Keys are unique across the whole marketplace, so they carry the app prefix `greenline_` (`whatsapp_…` is taken by another app). They must match `backend/src/workflows/trigger-keys.js`.
 - **Subscription URL** for every trigger: `https://whatsappapi.vaultsuite.store/workflows/triggers/subscriptions`
 - **Payload fields** below must be declared for each trigger.
 - **Message fields** = `contactId, locationId, messageText, messageType, whatsappId, phone, contactName, linkedNumber, linkedNumberLabel, attachmentUrl, timestamp`
 
 | Key | Name shown in GHL | Payload fields to declare |
 |---|---|---|
-| `whatsapp_message_received` | WhatsApp message received | message fields + `adTitle, adBody, adUrl, adSourceId, adPlatform` (filled when the chat started from a Click-to-WhatsApp ad) |
-| `whatsapp_new_contact` | New WhatsApp contact | message fields |
-| `whatsapp_media_received` | WhatsApp media received | message fields |
-| `whatsapp_phone_reply` | Reply sent from phone | message fields |
-| `whatsapp_keyword_received` | WhatsApp keyword received | message fields + `keyword, ruleName, ruleId, matchType` |
-| `whatsapp_message_failed` | WhatsApp message failed | `contactId, messageText, errorMessage, errorCode, timestamp` |
-| `whatsapp_number_disconnected` | WhatsApp number disconnected | `sessionId, reason, timestamp` |
-| `whatsapp_contact_opted_out` | Contact unsubscribed | `contactId, phone, contactName, status, previousStatus, method, keyword, messageText, linkedNumber, timestamp` |
-| `whatsapp_contact_opted_in` | Contact re-subscribed | same as opted out |
-| `whatsapp_call_received` | WhatsApp call received | `contactId, phone, callStatus (answered/declined/missed), isVideo, linkedNumber, timestamp` |
-| `whatsapp_group_message_received` | WhatsApp group message | `contactId, groupJid, groupName, senderName, senderPhone, messageText, messageType, linkedNumber, attachmentUrl, timestamp` |
+| `greenline_message_received` | WhatsApp message received | message fields + `adTitle, adBody, adUrl, adSourceId, adPlatform` (filled when the chat started from a Click-to-WhatsApp ad) |
+| `greenline_new_contact` | New WhatsApp contact | message fields |
+| `greenline_media_received` | WhatsApp media received | message fields |
+| `greenline_phone_reply` | Reply sent from phone | message fields |
+| `greenline_keyword_received` | WhatsApp keyword received | message fields + `keyword, ruleName, ruleId, matchType` |
+| `greenline_message_failed` | WhatsApp message failed | `contactId, messageText, errorMessage, errorCode, timestamp` |
+| `greenline_number_disconnected` | WhatsApp number disconnected | `sessionId, reason, timestamp` |
+| `greenline_contact_opted_out` | Contact unsubscribed | `contactId, phone, contactName, status, previousStatus, method, keyword, messageText, linkedNumber, timestamp` |
+| `greenline_contact_opted_in` | Contact re-subscribed | same as opted out |
+| `greenline_call_received` | WhatsApp call received | `contactId, phone, callStatus (answered/declined/missed), isVideo, linkedNumber, timestamp` |
+| `greenline_group_message_received` | WhatsApp group message | `contactId, groupJid, groupName, senderName, senderPhone, messageText, messageType, linkedNumber, attachmentUrl, timestamp` |
 
 **Workflow actions** (Modules → Workflows → Actions):
 
 | Key | URL (`POST`) | Input fields |
 |---|---|---|
-| `whatsapp_send_message` | `/workflows/actions/send-message` | `message` (text), `numberId` (optional) |
-| `whatsapp_send_media` | `/workflows/actions/send-media` | `mediaUrl`, `caption` (optional), `numberId` (optional) |
-| `whatsapp_send_template` | `/workflows/actions/send-template` | `templateName` or `templateId`, `numberId` (optional) |
-| `whatsapp_send_to_number` | `/workflows/actions/send-to-number` | `phone`, `message`, `mediaUrl` (optional) |
-| `whatsapp_send_to_group` | `/workflows/actions/send-to-group` | `groupName` or `groupJid`, `message`, `mediaUrl` (optional) |
-| `whatsapp_check_number` | `/workflows/actions/check-number` | `phone` (optional; defaults to the contact's phone) → returns `onWhatsApp: yes/no` |
-| `whatsapp_opt_in_contact` | `/workflows/actions/opt-in-contact` | `note` (optional) |
-| `whatsapp_opt_out_contact` | `/workflows/actions/opt-out-contact` | `note` (optional) |
+| `greenline_send_message` | `/workflows/actions/send-message` | `message` (text), `numberId` (optional) |
+| `greenline_send_media` | `/workflows/actions/send-media` | `mediaUrl`, `caption` (optional), `numberId` (optional) |
+| `greenline_send_template` | `/workflows/actions/send-template` | `templateName` or `templateId`, `numberId` (optional) |
+| `greenline_send_to_number` | `/workflows/actions/send-to-number` | `phone`, `message`, `mediaUrl` (optional) |
+| `greenline_send_to_group` | `/workflows/actions/send-to-group` | `groupName` or `groupJid`, `message`, `mediaUrl` (optional) |
+| `greenline_check_number` | `/workflows/actions/check-number` | `phone` (optional; defaults to the contact's phone) → returns `onWhatsApp: yes/no` |
+| `greenline_opt_in_contact` | `/workflows/actions/opt-in-contact` | `note` (optional) |
+| `greenline_opt_out_contact` | `/workflows/actions/opt-out-contact` | `note` (optional) |
 
 Every URL above is prefixed with `https://whatsappapi.vaultsuite.store`.
 

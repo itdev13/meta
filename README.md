@@ -84,5 +84,5 @@ Dev login skips GHL SSO but still needs real install data to sync messages. The 
 - **Unofficial client.** Linking through WhatsApp Web is outside WhatsApp's business terms. Numbers that send bulk or unsolicited messages get banned. Sending is paced and capped by default; keep it that way.
 - **Marketplace review.** Confirm with GHL that a QR-based WhatsApp app is acceptable before listing it publicly.
 - **Groups sync only when enabled.** Turn on "Sync WhatsApp groups" per number; each group becomes one CRM contact. Broadcast lists and channels are always ignored.
-- **Session expiry.** A linked device stops working if the phone is offline for about 14 days. The number then shows "Logged out", the `whatsapp_number_disconnected` trigger fires, and the user re-links with one click.
+- **Session expiry.** A linked device stops working if the phone is offline for about 14 days. The number then shows "Logged out", the `greenline_number_disconnected` trigger fires, and the user re-links with one click.
 - **Baileys is pinned to `6.7.24`** (6.7.18 had a message-spoofing advisory, GHSA-qvv5-jq5g-4cgg). Upgrade deliberately: WhatsApp protocol changes ship as Baileys releases.

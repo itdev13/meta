@@ -13,7 +13,7 @@ const { normalizeJid, isPnJid, isLidJid, jidToPhone, digits } = require('../../w
  *     (GHL_CALL_PROVIDER_ID): answered on the phone / declined / missed
  *   • optionally auto-declines calls (chat-only businesses)
  *   • optionally sends a missed-call WhatsApp reply (with a per-contact cooldown)
- *   • fires the whatsapp_call_received workflow trigger
+ *   • fires the greenline_call_received workflow trigger
  *   • answers the Call provider's Delivery URL: placing calls from the CRM isn't possible on a
  *     linked device, so the attempt is marked failed with a clear reason.
  *

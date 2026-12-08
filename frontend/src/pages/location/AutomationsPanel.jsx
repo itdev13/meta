@@ -5,27 +5,27 @@ import { plural } from '../../lib/format';
 import { Icon } from '../../components/icons';
 
 const TRIGGER_COPY = {
-  whatsapp_message_received: ['Message received', 'A customer sends a WhatsApp message to any linked number.'],
-  whatsapp_new_contact: ['New WhatsApp contact', 'Someone messages you on WhatsApp for the first time.'],
-  whatsapp_media_received: ['Media received', 'A customer sends a photo, video, voice note or document.'],
-  whatsapp_phone_reply: ['Reply sent from phone', 'Your team replies directly in the WhatsApp app.'],
-  whatsapp_message_failed: ['Message failed', 'A WhatsApp message from the CRM or a workflow could not be sent.'],
-  whatsapp_number_disconnected: ['Number disconnected', 'A linked number is logged out, blocked, or opened elsewhere.'],
-  whatsapp_keyword_received: ['Keyword received', 'A message matches one of your keyword rules, like “C” to confirm.'],
-  whatsapp_contact_opted_out: ['Contact unsubscribed', 'A contact replies STOP (or is opted out manually or by a workflow).'],
-  whatsapp_contact_opted_in: ['Contact re-subscribed', 'A contact replies START, or is opted back in.'],
-  whatsapp_group_message_received: ['Group message received', 'Someone writes in a WhatsApp group that’s synced to the CRM.'],
-  whatsapp_call_received: ['WhatsApp call received', 'A WhatsApp call to a linked number was answered, declined or missed.'],
+  greenline_message_received: ['Message received', 'A customer sends a WhatsApp message to any linked number.'],
+  greenline_new_contact: ['New WhatsApp contact', 'Someone messages you on WhatsApp for the first time.'],
+  greenline_media_received: ['Media received', 'A customer sends a photo, video, voice note or document.'],
+  greenline_phone_reply: ['Reply sent from phone', 'Your team replies directly in the WhatsApp app.'],
+  greenline_message_failed: ['Message failed', 'A WhatsApp message from the CRM or a workflow could not be sent.'],
+  greenline_number_disconnected: ['Number disconnected', 'A linked number is logged out, blocked, or opened elsewhere.'],
+  greenline_keyword_received: ['Keyword received', 'A message matches one of your keyword rules, like “C” to confirm.'],
+  greenline_contact_opted_out: ['Contact unsubscribed', 'A contact replies STOP (or is opted out manually or by a workflow).'],
+  greenline_contact_opted_in: ['Contact re-subscribed', 'A contact replies START, or is opted back in.'],
+  greenline_group_message_received: ['Group message received', 'Someone writes in a WhatsApp group that’s synced to the CRM.'],
+  greenline_call_received: ['WhatsApp call received', 'A WhatsApp call to a linked number was answered, declined or missed.'],
 };
 const ACTION_COPY = {
-  whatsapp_send_message: ['Send WhatsApp message', 'Send text to the contact from their last-used number.'],
-  whatsapp_send_media: ['Send WhatsApp media', 'Send an image, video, PDF or voice note from a URL.'],
-  whatsapp_send_to_number: ['Send to any number', 'Notify a teammate or owner on WhatsApp.'],
-  whatsapp_check_number: ['Check if on WhatsApp', 'Branch your workflow on whether the contact uses WhatsApp.'],
-  whatsapp_send_template: ['Send WhatsApp template', 'Send a saved template with {{first_name}}-style variables filled in.'],
-  whatsapp_send_to_group: ['Send to WhatsApp group', 'Post a message or file to a WhatsApp group by name or ID.'],
-  whatsapp_opt_in_contact: ['Opt contact in', 'Record WhatsApp consent for the contact (logged in the consent audit trail).'],
-  whatsapp_opt_out_contact: ['Opt contact out', 'Unsubscribe the contact so no WhatsApp messages are sent to them.'],
+  greenline_send_message: ['Send WhatsApp message', 'Send text to the contact from their last-used number.'],
+  greenline_send_media: ['Send WhatsApp media', 'Send an image, video, PDF or voice note from a URL.'],
+  greenline_send_to_number: ['Send to any number', 'Notify a teammate or owner on WhatsApp.'],
+  greenline_check_number: ['Check if on WhatsApp', 'Branch your workflow on whether the contact uses WhatsApp.'],
+  greenline_send_template: ['Send WhatsApp template', 'Send a saved template with {{first_name}}-style variables filled in.'],
+  greenline_send_to_group: ['Send to WhatsApp group', 'Post a message or file to a WhatsApp group by name or ID.'],
+  greenline_opt_in_contact: ['Opt contact in', 'Record WhatsApp consent for the contact (logged in the consent audit trail).'],
+  greenline_opt_out_contact: ['Opt contact out', 'Unsubscribe the contact so no WhatsApp messages are sent to them.'],
 };
 
 const HOW = [
