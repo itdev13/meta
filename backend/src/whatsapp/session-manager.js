@@ -21,6 +21,9 @@ const LIVE = new Set(['qr', 'pairing', 'connecting', 'connected', 'disconnected'
 // Watchdog: restart registered sessions stuck connecting (or disconnected with no retry pending).
 const WATCHDOG_MS = 60 * 1000;
 const STUCK_CONNECTING_MS = 2 * 60 * 1000;
+// How often to look for numbers left behind by a process that died without releasing its lease.
+const ORPHAN_SWEEP_MS = 60 * 1000;
+const NOT_RESTORABLE = ['paused', 'logged_out', 'banned', 'replaced', 'qr_expired'];
 // Crash containment: more than ERROR_LIMIT handler errors inside ERROR_WINDOW_MS → pause the session.
 const ERROR_LIMIT = 20;
 const ERROR_WINDOW_MS = 5 * 60 * 1000;
@@ -58,6 +61,11 @@ class SessionManager extends EventEmitter {
       this._runWatchdog().catch((err) => console.error(`[WA] watchdog error | ${formatError(err)}`));
     }, WATCHDOG_MS);
     if (this._watchdog.unref) this._watchdog.unref();
+    this._orphanBusy = false;
+    this._orphanSweep = setInterval(() => {
+      this._adoptOrphans().catch((err) => console.error(`[WA] orphan sweep error | ${formatError(err)}`));
+    }, ORPHAN_SWEEP_MS);
+    if (this._orphanSweep.unref) this._orphanSweep.unref();
   }
 
   // ── Public API ───────────────────────────────────────────────
@@ -248,7 +256,7 @@ class SessionManager extends EventEmitter {
     const sessions = await WaSession.find({
       isActive: true,
       registered: true,
-      status: { $nin: ['paused', 'logged_out', 'banned', 'replaced', 'qr_expired'] },
+      status: { $nin: NOT_RESTORABLE },
       $or: [{ ownerId: null }, { ownerId: this.instanceId }, { leaseUntil: { $lt: new Date() } }],
     })
       .sort({ lastMessageAt: -1, connectedAt: -1 })
@@ -278,6 +286,46 @@ class SessionManager extends EventEmitter {
     Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker)).then(() => {
       if (sessions.length) logger.info('✅ Restore complete', { count: sessions.length, seconds: Math.round((Date.now() - started) / 1000) });
     });
+  }
+
+  /**
+   * Every minute: start numbers whose lease is still held by ANOTHER process id but has expired —
+   * i.e. that process died without a clean shutdown (crash, kill -9, OOM). Without this, a number
+   * still leased at startup is skipped by restoreAll() and stays offline. Numbers stopped on
+   * purpose (pause, cancel, error-pause) have ownerId null, so they are never revived here.
+   * _claimLease is atomic, so with several instances only one adopts each number.
+   */
+  async _adoptOrphans() {
+    if (this._orphanBusy || this._shuttingDown) return [];
+    this._orphanBusy = true;
+    const adopted = [];
+    try {
+      const orphans = await WaSession.find({
+        isActive: true,
+        registered: true,
+        status: { $nin: NOT_RESTORABLE },
+        ownerId: { $nin: [null, this.instanceId] },
+        leaseUntil: { $lt: new Date() },
+      })
+        .sort({ lastMessageAt: -1 })
+        .select('_id locationId ownerId')
+        .lean();
+      for (const o of orphans) {
+        const id = String(o._id);
+        if (this.runtimes.has(id) || this._restoring?.has(id)) continue;
+        try {
+          logger.warn('🧭 Adopting number left by a stopped server', { sessionId: id, locationId: o.locationId, previousOwner: o.ownerId });
+          await this.start(id);
+          adopted.push(id);
+          await this._waitSettled(id, 45_000);
+        } catch (err) {
+          if (err.code !== 'SESSION_LEASED') console.warn(`[WA] adopt ${id} failed: ${err.message}`);
+        }
+      }
+    } finally {
+      this._orphanBusy = false;
+    }
+    return adopted;
   }
 
   /** Resolve once a session reaches a settled state (or after timeoutMs). */
@@ -338,8 +386,10 @@ class SessionManager extends EventEmitter {
 
   /** Graceful shutdown: close sockets, keep links, release leases so another instance can take over. */
   async shutdown() {
+    this._shuttingDown = true;
     clearInterval(this._heartbeat);
     clearInterval(this._watchdog);
+    clearInterval(this._orphanSweep);
     const ids = [...this.runtimes.keys()];
     for (const id of ids) await this._teardown(id);
     if (ids.length) {
