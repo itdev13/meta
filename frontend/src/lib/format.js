@@ -50,6 +50,7 @@ export const PAUSE_REASON = {
   plan_limit: 'Paused — over plan limit',
   no_plan: 'Paused — no active plan',
   manual: 'Paused',
+  uninstalled: 'Paused — app uninstalled',
 };
 
 export function statusMeta(status, pausedReason) {

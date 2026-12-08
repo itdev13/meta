@@ -1,4 +1,6 @@
 const WaSession = require('../schemas/wa-session.schema');
+const AppConfig = require('../schemas/app-config.schema');
+const Installation = require('../schemas/installation.schema');
 const MessageLog = require('../schemas/message-log.schema');
 const { clearAuthState } = require('../whatsapp/mongo-auth-state');
 const { digits } = require('../whatsapp/jid');
@@ -280,7 +282,7 @@ class NumbersService {
     }
     let free = ev.numberLimit - Math.min(live.length, ev.numberLimit);
     if (free > 0) {
-      const paused = await WaSession.find({ locationId, status: 'paused', pausedReason: { $in: ['plan_limit', 'agency_disabled', 'no_plan'] }, registered: true })
+      const paused = await WaSession.find({ locationId, status: 'paused', pausedReason: { $in: ['plan_limit', 'agency_disabled', 'no_plan', 'uninstalled'] }, registered: true })
         .sort({ isDefault: -1, lastMessageAt: -1 })
         .lean();
       for (const s of paused) {
@@ -322,6 +324,38 @@ class NumbersService {
       out.resumed += 1;
     }
     return out;
+  }
+
+  /**
+   * Agencies/sub-accounts whose numbers stay linked when the app is uninstalled — for
+   * uninstall/reinstall troubleshooting. Listed in MongoDB (collection `appconfigs`):
+   *   { key: "keepNumbersOnUninstallCompanyIds",  values: ["<companyId>", ...] }
+   *   { key: "keepNumbersOnUninstallLocationIds", values: ["<locationId>", ...] }
+   * Edits take effect within 5 minutes (AppConfig cache).
+   */
+  async keepsNumbersOnUninstall(locationId, companyId) {
+    const [companies, locations] = await Promise.all([
+      AppConfig.getValues('keepNumbersOnUninstallCompanyIds').catch(() => []),
+      AppConfig.getValues('keepNumbersOnUninstallLocationIds').catch(() => []),
+    ]);
+    if (locations.includes(locationId)) return true;
+    if (!companies.length) return false;
+    const cid = companyId || (await Installation.findOne({ locationId }).select('companyId').lean())?.companyId;
+    return !!cid && companies.includes(cid);
+  }
+
+  /**
+   * App uninstalled from a sub-account. Normally every number is logged out (unlinked from the
+   * customer's phone). For listed agencies the numbers are only paused — still linked — and
+   * reconcile() resumes them when the app is reinstalled.
+   */
+  async onUninstall(locationId, companyId) {
+    if (await this.keepsNumbersOnUninstall(locationId, companyId)) {
+      const { paused } = await this.pauseLocation(locationId, 'uninstalled');
+      return { kept: true, paused, loggedOut: 0 };
+    }
+    const { loggedOut } = await this.logoutLocation(locationId);
+    return { kept: false, paused: 0, loggedOut };
   }
 
   async logoutLocation(locationId) {

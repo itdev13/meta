@@ -170,8 +170,9 @@ function createWebhooksRouter({ messagingService, subscriptionService, numbersSe
       await OAuthToken.deleteOne({ _id: token._id });
     }
     await Installation.updateOne({ locationId }, { $set: { status: 'uninstalled', uninstalledAt: new Date() } });
-    const { loggedOut } = await numbersService.logoutLocation(locationId); // unlink devices from the customer's phone
-    logger.info('✅ Uninstall cleanup done', { locationId, numbersLoggedOut: loggedOut });
+    // Unlinks numbers from the customer's phone — or only pauses them for agencies on the keep list.
+    const { kept, paused, loggedOut } = await numbersService.onUninstall(locationId, companyId || token?.companyId);
+    logger.info('✅ Uninstall cleanup done', { locationId, numbersLoggedOut: loggedOut, ...(kept ? { numbersKeptPaused: paused } : {}) });
     await subscriptionService.setStatus(locationId, 'canceled');
   }
 

@@ -166,6 +166,12 @@ export default function NumbersPanel({ locationId, locationName, numbers, limit,
         </div>
       )}
 
+      {!compact && numbers.length > 0 && (
+        <Banner tone="info" icon="info" title="Open WhatsApp on each linked phone at least once every 14 days">
+          WhatsApp unlinks connected devices when the phone stays offline longer than that. If it happens, the number shows as logged out and needs a new code.
+        </Banner>
+      )}
+
       <div className="numbers-grid" style={compact ? { gridTemplateColumns: '1fr' } : undefined}>
         {numbers.map((n) => (
           <NumberCard

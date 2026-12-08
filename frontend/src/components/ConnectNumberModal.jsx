@@ -343,6 +343,9 @@ function Linked({ s, locationId, onClose }) {
       <p className="muted" style={{ margin: '12px auto 20px', maxWidth: 400 }}>
         New WhatsApp messages now appear in Conversations, and replies sent there go out from this number.
       </p>
+      <p className="muted" style={{ margin: '-8px auto 20px', maxWidth: 400, fontSize: 13 }}>
+        Keep it linked: open WhatsApp on this phone at least once every 14 days. If the phone stays offline longer, WhatsApp unlinks it.
+      </p>
       <div className="card card-pad lc-test" style={{ textAlign: 'left', background: 'var(--surface-2)' }}>
         <div className="lc-test-t">
           <Icon name="send" size={14} />
