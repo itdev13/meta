@@ -2192,7 +2192,7 @@ button.nm-user:hover { background: var(--surface-2); }
 .grp-master-mode { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid #e9e0f7; }
 
 /* ── Agency drawer: plan + cap/note row ───────────────────────────── */
-.sad-limits { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 12px; align-items: end; padding-top: 14px; }
+.sad-limits { display: grid; justify-content: start; grid-template-columns: 150px auto; gap: 12px; align-items: end; padding-top: 14px; }
 .sad-limits .field { margin: 0; }
 .sad-limits-hint { grid-column: 1 / -1; font-size: 12px; color: var(--ink-3); margin-top: -4px; }
 @media (max-width: 560px) { .sad-limits { grid-template-columns: 1fr; } .sad-limits .btn { justify-self: start; } }

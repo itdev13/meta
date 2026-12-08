@@ -11,7 +11,6 @@ const LocationAccessSchema = new mongoose.Schema(
     locationId: { type: String, required: true, unique: true, index: true },
     enabled: { type: Boolean, default: null },
     numberLimit: { type: Number, default: null },
-    note: { type: String, default: '' },
     request: {
       status: { type: String, enum: ['none', 'pending', 'approved', 'declined'], default: 'none' },
       requestedAt: { type: Date },

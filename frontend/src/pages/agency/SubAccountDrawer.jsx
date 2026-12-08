@@ -12,7 +12,6 @@ export default function SubAccountDrawer({ s, isAdmin, onClose, onChanged, onTog
   const [loadErr, setLoadErr] = useState('');
   const [retrying, setRetrying] = useState(false);
   const [cap, setCap] = useState(s.numberLimitOverride ?? '');
-  const [note, setNote] = useState(s.note || '');
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -34,7 +33,7 @@ export default function SubAccountDrawer({ s, isAdmin, onClose, onChanged, onTog
   });
 
   const sub = subscriptionLabel(s.subscription);
-  const dirty = String(cap) !== String(s.numberLimitOverride ?? '') || note !== (s.note || '');
+  const dirty = String(cap) !== String(s.numberLimitOverride ?? '');
   const capError = cap === '' || (Number.isInteger(Number(cap)) && Number(cap) >= 0) ? '' : 'Enter a whole number, 0 or more — or leave it blank.';
   const [requestClose, discardDialog] = useDiscardGuard(dirty, onClose);
 
@@ -43,7 +42,7 @@ export default function SubAccountDrawer({ s, isAdmin, onClose, onChanged, onTog
     let ok = false;
     setSaving(true);
     await act(async () => {
-      const r = await agency.setAccess(s.id, { numberLimit: cap === '' ? null : Number(cap), note });
+      const r = await agency.setAccess(s.id, { numberLimit: cap === '' ? null : Number(cap) });
       ok = true;
       return r;
     }, 'Saved');
@@ -101,13 +100,10 @@ export default function SubAccountDrawer({ s, isAdmin, onClose, onChanged, onTog
             <Field label="Number limit" error={capError}>
               <input className="input tnum" type="number" min={0} step={1} value={cap} onChange={(e) => setCap(e.target.value)} placeholder="Plan limit" />
             </Field>
-            <Field label="Internal note">
-              <input className="input" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Rebilled at $49/mo" />
-            </Field>
             <Button variant="primary" disabled={!dirty || !!capError} loading={saving} onClick={save}>
               Save
             </Button>
-            <div className="sad-limits-hint">Leave the limit blank to use the plan’s limit (or your agency default). The note is only visible to your agency.</div>
+            <div className="sad-limits-hint">Leave the limit blank to use the plan’s limit (or your agency default).</div>
           </div>
         )}
       </div>

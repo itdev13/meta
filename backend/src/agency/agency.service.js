@@ -82,7 +82,6 @@ class AgencyService {
         allowed: AccessService.isAllowed(settings, access),
         override: access?.enabled ?? null,
         numberLimitOverride: access?.numberLimit ?? null,
-        note: access?.note || '',
         request: access?.request?.status === 'pending' ? access.request : null,
         subscription: sub,
         numbers: nums.map((n) => ({

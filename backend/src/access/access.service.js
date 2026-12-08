@@ -134,7 +134,6 @@ class AccessService {
     if ('numberLimit' in patch) {
       $set.numberLimit = patch.numberLimit === null || patch.numberLimit === '' ? null : Math.max(0, Math.round(Number(patch.numberLimit)));
     }
-    if ('note' in patch) $set.note = String(patch.note || '').slice(0, 500);
     // An explicit enable answers any pending request.
     if (patch.enabled === true) {
       $set['request.status'] = 'approved';
